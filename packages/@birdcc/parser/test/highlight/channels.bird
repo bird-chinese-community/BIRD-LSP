@@ -1,0 +1,63 @@
+# BIRD 2.20.1 and 3.4.1
+router id 192.0.2.1;
+
+ipv4 table multicast4;
+ipv6 table multicast6;
+ipv4 table labeled4;
+ipv6 table labeled6;
+vpn4 table vpn_unicast4;
+vpn6 table vpn_unicast6;
+vpn4 table vpn_multicast4;
+vpn6 table vpn_multicast6;
+flow4 table flows4;
+flow6 table flows6;
+evpn table fabric;
+eth table endpoints;
+aspa table customers;
+neighbor table peers;
+
+protocol device {}
+
+protocol bgp transit_peer {
+    local 192.0.2.1 as 64512;
+    neighbor 192.0.2.2 as 64513;
+    ipv4 { import all; export none; };
+    ipv6 { import all; export none; };
+    ipv4 multicast { table multicast4; import all; export none; };
+#        ^ type
+    ipv6 multicast { table multicast6; import all; export none; };
+#        ^ type
+    ipv4 mpls { table labeled4; import all; export none; };
+    ipv6 mpls { table labeled6; import all; export none; };
+    vpn4 mpls { table vpn_unicast4; import all; export none; };
+    vpn6 mpls { table vpn_unicast6; import all; export none; };
+    vpn4 multicast { table vpn_multicast4; import all; export none; };
+#   ^ type
+#        ^ type
+#                          ^ label
+    vpn6 multicast { table vpn_multicast6; import all; export none; };
+#        ^ type
+    flow4 { table flows4; import all; export none; };
+    flow6 { table flows6; import all; export none; };
+    evpn { table fabric; import all; export none; };
+#   ^ type
+}
+
+protocol bridge lan_bridge {
+    eth { table endpoints; export all; };
+#   ^ type
+    bridge device "br0";
+    vlan filtering;
+}
+
+protocol rpki validator {
+    aspa { table customers; };
+#   ^ type
+    remote 192.0.2.3;
+}
+
+protocol radv edge_radv {
+    neighbors { table peers; };
+#   ^ type
+    interface "eth*" { router discovery yes; };
+}

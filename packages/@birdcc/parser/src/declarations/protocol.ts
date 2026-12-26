@@ -1,7 +1,6 @@
 import type { Node as SyntaxNode } from "web-tree-sitter";
 import type {
   ChannelEntry,
-  ChannelStatement,
   ExportStatement,
   ImportStatement,
   ParseIssue,
@@ -14,12 +13,10 @@ import type {
 } from "../types.js";
 import { pushMissingFieldIssue } from "../issues.js";
 import {
-  findMatchingBraceIndex,
   indexToRange,
   isPresentNode,
   lineStartsOf,
   mergeRanges,
-  rangeContains,
   textOf,
   toRange,
 } from "../tree.js";
@@ -42,161 +39,6 @@ import {
   parseRadvPrefixTextStatement,
 } from "./protocol-radv.js";
 
-const COMPOUND_CHANNEL_HEADER =
-  /\b(ipv6\s+sadr|ipv4\s+mpls|ipv6\s+mpls|vpn4\s+mpls|vpn6\s+mpls)\s*\{/gi;
-
-const fallbackEntryRange = (
-  source: string,
-  lineStarts: number[],
-  bodyStartIndex: number,
-  matchIndex: number,
-  matchText: string,
-): SourceRange =>
-  indexToRange(
-    source,
-    lineStarts,
-    bodyStartIndex + matchIndex,
-    bodyStartIndex + matchIndex + matchText.length,
-  );
-
-const tokenStartInMatch = (matchText: string, token: string): number =>
-  matchText.toLowerCase().lastIndexOf(token.toLowerCase());
-
-const fallbackTokenRange = (
-  source: string,
-  lineStarts: number[],
-  tokenStartIndex: number,
-  token: string,
-): SourceRange =>
-  indexToRange(
-    source,
-    lineStarts,
-    tokenStartIndex,
-    tokenStartIndex + token.length,
-  );
-
-const parseFallbackChannelEntries = (
-  source: string,
-  lineStarts: number[],
-  openBraceIndex: number,
-  closeBraceIndex: number,
-): ChannelEntry[] => {
-  const bodyText = source.slice(openBraceIndex + 1, closeBraceIndex);
-  const bodyStartIndex = openBraceIndex + 1;
-  const entries: ChannelEntry[] = [];
-  const entryPattern =
-    /\b(?:(domain)\s+([A-Za-z_][A-Za-z0-9_-]*)|(table)\s+([A-Za-z_][A-Za-z0-9_-]*)|(label)\s+(range)\s+([A-Za-z_][A-Za-z0-9_-]*)|(label)\s+(policy)\s+([A-Za-z_][A-Za-z0-9_-]*))\s*;/gi;
-
-  for (const match of bodyText.matchAll(entryPattern)) {
-    if (match.index === undefined) {
-      continue;
-    }
-
-    const entryStart = bodyStartIndex + match.index;
-    const entryRange = fallbackEntryRange(
-      source,
-      lineStarts,
-      bodyStartIndex,
-      match.index,
-      match[0],
-    );
-
-    const domainName = match[2];
-    if (domainName) {
-      const domainNameStart =
-        entryStart + tokenStartInMatch(match[0], domainName);
-      entries.push({
-        kind: "domain",
-        domainName,
-        domainNameRange: fallbackTokenRange(
-          source,
-          lineStarts,
-          domainNameStart,
-          domainName,
-        ),
-        ...entryRange,
-      });
-      continue;
-    }
-
-    const tableName = match[4];
-    if (tableName) {
-      const tableNameStart =
-        entryStart + tokenStartInMatch(match[0], tableName);
-      entries.push({
-        kind: "table",
-        tableName,
-        tableNameRange: fallbackTokenRange(
-          source,
-          lineStarts,
-          tableNameStart,
-          tableName,
-        ),
-        ...entryRange,
-      });
-      continue;
-    }
-
-    const labelRange = match[7];
-    if (labelRange) {
-      const labelRangeStart =
-        entryStart + tokenStartInMatch(match[0], labelRange);
-      entries.push({
-        kind: "label-range",
-        range: labelRange,
-        rangeRange: fallbackTokenRange(
-          source,
-          lineStarts,
-          labelRangeStart,
-          labelRange,
-        ),
-        ...entryRange,
-      });
-      continue;
-    }
-
-    const labelPolicy = match[10];
-    if (labelPolicy) {
-      const policy = labelPolicy.toLowerCase();
-      const labelPolicyStart =
-        entryStart + tokenStartInMatch(match[0], labelPolicy);
-      entries.push({
-        kind: "label-policy",
-        policy:
-          policy === "static" ||
-          policy === "prefix" ||
-          policy === "aggregate" ||
-          policy === "vrf"
-            ? policy
-            : "other",
-        policyRange: fallbackTokenRange(
-          source,
-          lineStarts,
-          labelPolicyStart,
-          labelPolicy,
-        ),
-        ...entryRange,
-      });
-    }
-  }
-
-  return entries;
-};
-
-const parseFallbackCompoundChannelEntries = (
-  source: string,
-  lineStarts: number[],
-  openBraceIndex: number,
-  closeBraceIndex: number,
-): ChannelEntry[] =>
-  parseFallbackChannelEntries(
-    source,
-    lineStarts,
-    openBraceIndex,
-    closeBraceIndex,
-  );
-
-// Keep API near parseProtocolStatements and channel fallback behavior.
 const parseImportExportNode = (
   statementNode: SyntaxNode,
   source: string,
@@ -5070,69 +4912,6 @@ const parseRpkiStatement = (
   );
 };
 
-const collectCompoundChannelFallbacks = (
-  blockNode: SyntaxNode,
-  source: string,
-): ChannelStatement[] => {
-  const blockText = textOf(blockNode, source);
-  const blockStart = blockNode.startIndex;
-  const lineStarts = lineStartsOf(source);
-  const channels: ChannelStatement[] = [];
-
-  for (const match of blockText.matchAll(COMPOUND_CHANNEL_HEADER)) {
-    const headerText = match[1];
-    if (!headerText || match.index === undefined) {
-      continue;
-    }
-
-    const headerStart = blockStart + match.index;
-    const openBraceIndex = source.indexOf("{", headerStart + headerText.length);
-    if (openBraceIndex === -1) {
-      continue;
-    }
-
-    const closeBraceIndex = findMatchingBraceIndex(source, openBraceIndex);
-    if (closeBraceIndex === -1) {
-      continue;
-    }
-
-    const semicolonIndex =
-      source[closeBraceIndex + 1] === ";"
-        ? closeBraceIndex + 2
-        : closeBraceIndex + 1;
-    const channelRange = indexToRange(
-      source,
-      lineStarts,
-      headerStart,
-      semicolonIndex,
-    );
-    const channelType = normalizeChannelType(headerText);
-    if (channelType === "unknown") {
-      continue;
-    }
-
-    channels.push({
-      kind: "channel",
-      channelType,
-      channelTypeRange: indexToRange(
-        source,
-        lineStarts,
-        headerStart,
-        headerStart + headerText.length,
-      ),
-      entries: parseFallbackCompoundChannelEntries(
-        source,
-        lineStarts,
-        openBraceIndex,
-        closeBraceIndex,
-      ),
-      ...channelRange,
-    });
-  }
-
-  return channels;
-};
-
 const findLastField = (
   node: SyntaxNode,
   fieldName: string,
@@ -5525,10 +5304,6 @@ export const parseProtocolStatements = (
   const nodes = protocolStatementNodesOf(blockNode);
   const childNodes = blockNode.namedChildren;
   const fallbackChannelIndices = new Set<number>();
-  const compoundChannelFallbacks = collectCompoundChannelFallbacks(
-    blockNode,
-    source,
-  );
 
   for (const statementNode of nodes) {
     const statementRange = toRange(statementNode, source);
@@ -5664,8 +5439,12 @@ export const parseProtocolStatements = (
     if (statementNode.type === "channel_statement") {
       const channelTypeNode = statementNode.childForFieldName("channel_type");
       const channelBodyNode = statementNode.childForFieldName("body");
+      // Only the grammar keywords contribute to a compound channel name.
       const channelTypeText = isPresentNode(channelTypeNode)
-        ? textOf(channelTypeNode, source)
+        ? channelTypeNode.children
+            .filter((child) => !child.isNamed)
+            .map((child) => child.type)
+            .join("-")
         : "";
 
       statements.push({
@@ -6111,29 +5890,16 @@ export const parseProtocolStatements = (
     index = endIndex;
   }
 
-  const mergedStatements = [
-    ...statements.filter((statement) => {
-      if (statement.kind !== "other" && statement.kind !== "channel") {
-        return true;
-      }
-
-      return !compoundChannelFallbacks.some((channel) =>
-        rangeContains(channel, statement),
-      );
-    }),
-    ...compoundChannelFallbacks,
-  ];
-
   const protocolMergedStatements =
     protocolType === "rpki"
-      ? mergeRpkiLocalAddressStatements(mergedStatements)
+      ? mergeRpkiLocalAddressStatements(statements)
       : protocolType === "bmp"
-        ? mergeBmpLocalAddressStatements(mergedStatements)
+        ? mergeBmpLocalAddressStatements(statements)
         : protocolType === "bfd"
           ? mergeBfdNeighborTailStatements(
-              mergeBfdAcceptHopStatements(mergedStatements),
+              mergeBfdAcceptHopStatements(statements),
             )
-          : mergedStatements;
+          : statements;
 
   return mergeNeighborTailStatements(protocolMergedStatements, issues).sort(
     (left, right) => {

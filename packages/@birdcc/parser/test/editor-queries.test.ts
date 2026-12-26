@@ -107,6 +107,22 @@ describe("BIRD editor queries", () => {
     expect(tokens).not.toContain("keyword:prefix");
   });
 
+  it("captures complete channel names without styling table references as types", async () => {
+    const captures = (await matches("highlights", fixture("channels"))).flat();
+    const types = captures.filter(({ name }) => name === "type");
+    for (const text of [
+      "ipv4 multicast",
+      "ipv6 multicast",
+      "vpn4 multicast",
+      "vpn6 multicast",
+      "neighbors",
+    ]) {
+      expect(types).toContainEqual({ name: "type", text });
+    }
+    expect(captures).toContainEqual({ name: "label", text: "vpn_multicast4" });
+    expect(types).not.toContainEqual({ name: "type", text: "vpn_multicast4" });
+  });
+
   it.each([
     "bgp",
     "ospf",

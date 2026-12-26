@@ -191,13 +191,17 @@ export const TABLE_TYPES = new Set([
   "flow6",
 ]);
 
-const CHANNEL_TYPES = new Set([
+const CHANNEL_TYPES = new Set<string>([
   "ipv4",
   "ipv6",
+  "ipv4-multicast",
+  "ipv6-multicast",
   "ipv4-mpls",
   "ipv6-mpls",
   "vpn4",
   "vpn6",
+  "vpn4-multicast",
+  "vpn6-multicast",
   "vpn4-mpls",
   "vpn6-mpls",
   "roa4",
@@ -205,8 +209,12 @@ const CHANNEL_TYPES = new Set([
   "ipv6-sadr",
   "flow4",
   "flow6",
+  "eth",
+  "evpn",
+  "aspa",
+  "neighbors",
   "mpls",
-]);
+] satisfies ChannelStatement["channelType"][]);
 
 export const isStrictIpv4Literal = (value: string): boolean =>
   isIP(value) === 4;
