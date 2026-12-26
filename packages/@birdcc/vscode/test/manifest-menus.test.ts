@@ -23,28 +23,42 @@ describe("extension manifest menus", () => {
     expect(pack.engines.vscode).toBe("^1.100.0");
   });
 
-  it("contributes bird2 editor context menu commands", async () => {
+  it("offers the same document actions in the editor and command palette", async () => {
     const manifest = await readExtensionManifest();
-    const contributes = manifest.contributes as
-      | {
-          menus?: {
-            "editor/context"?: Array<{ command?: string; when?: string }>;
-          };
-        }
-      | undefined;
-    const editorContextMenus = contributes?.menus?.["editor/context"] ?? [];
-    const commandIds = editorContextMenus.map((menu) => menu.command);
-    const whenExpressions = editorContextMenus.map((menu) => menu.when);
-
-    expect(commandIds).toContain("bird2-lsp.validateActiveDocument");
-    expect(commandIds).toContain("bird2-lsp.formatActiveDocument");
-    expect(whenExpressions).toContain("!inOutput && resourceLangId == 'bird2'");
+    const { commands, menus } = manifest.contributes as {
+      commands: Array<{ title: string; category: string }>;
+      menus: Record<string, Array<{ command: string; when: string }>>;
+    };
+    for (const { title, category } of commands) {
+      expect(title.startsWith(`${category}:`)).toBe(false);
+    }
+    const documentCommands = [
+      {
+        command: "bird2-lsp.formatActiveDocument",
+        when: "!inOutput && resourceLangId == bird2 && isWorkspaceTrusted",
+      },
+      {
+        command: "bird2-lsp.validateActiveDocument",
+        when: "!inOutput && resourceLangId == bird2 && isWorkspaceTrusted && resourceScheme == file && config.bird2-lsp.validation.enabled",
+      },
+    ];
+    for (const item of documentCommands) {
+      expect(menus["editor/context"]).toContainEqual(
+        expect.objectContaining(item),
+      );
+      expect(menus.commandPalette).toContainEqual(item);
+    }
+    expect(menus.commandPalette).toContainEqual({
+      command: "bird2-lsp.showStatus",
+      when: "!inOutput && resourceLangId == bird2",
+    });
   });
 
   it("includes command activation events for bird2 commands", async () => {
     const manifest = await readExtensionManifest();
     const activationEvents = (manifest.activationEvents as string[]) ?? [];
 
+    expect(activationEvents).toContain("onCommand:bird2-lsp.showStatus");
     expect(activationEvents).toContain(
       "onCommand:bird2-lsp.validateActiveDocument",
     );

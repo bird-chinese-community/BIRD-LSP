@@ -362,12 +362,19 @@ export const createFallbackValidator = (
         return;
       }
       clearDocumentDiagnostics(document);
+      if (
+        !backgroundValidationEnabled &&
+        window.activeTextEditor?.document === document
+      ) {
+        window.setStatusBarMessage("$(check) BIRD validation passed", 3000);
+      }
     } catch (error) {
       if (!isLatestValidationTicket(uri, ticket)) {
         return;
       }
 
       const typedError = error as {
+        code?: string | number;
         stdout?: string;
         stderr?: string;
         message?: string;
@@ -381,11 +388,15 @@ export const createFallbackValidator = (
       );
 
       if (diagnostics.length === 0) {
+        const missing = typedError.code === "ENOENT";
+        const message = missing
+          ? "VS Code could not find the BIRD validation command. Set its full path in Validation: Command."
+          : sanitizeLogMessage(
+              typedError.message || "bird -p validation failed",
+            );
         diagnosticCollection.set(document.uri, [
           {
-            message: sanitizeLogMessage(
-              typedError.message || "bird -p validation failed",
-            ),
+            message,
             severity: DiagnosticSeverity.Error,
             source: "bird -p",
             range: document.validateRange(
@@ -394,10 +405,14 @@ export const createFallbackValidator = (
           },
         ]);
         void showGuidedErrorMessage({
-          message:
-            "BIRD2 validation command failed. Open FAQ for troubleshooting or report an issue.",
+          message: missing
+            ? message
+            : "BIRD validation failed. Check the Problems panel for details.",
+          setting: missing ? "bird2-lsp.validation.command" : undefined,
           faqId: "validation-command-failed",
-          dedupeKey: `validation-command-runtime:${document.uri.toString()}`,
+          dedupeKey: missing
+            ? "validation-command-missing"
+            : `validation-command-runtime:${document.uri.toString()}`,
           dedupeCache: guidanceCache,
         });
         return;
