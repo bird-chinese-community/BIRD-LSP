@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { createServer, type Server } from "node:http";
+import { createServer, type RequestListener, type Server } from "node:http";
 import { mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDn42Intel } from "../src/dn42.js";
 
 const files = [
@@ -39,9 +39,7 @@ async function cacheDir(): Promise<string> {
   return dir;
 }
 
-async function serve(
-  handler: Parameters<typeof createServer>[0],
-): Promise<string> {
+async function serve(handler: RequestListener): Promise<string> {
   const server = createServer(handler);
   servers.push(server);
   await new Promise<void>((resolve, reject) => {
@@ -203,7 +201,7 @@ describe("DN42 SDK provider", () => {
     intel.dispose();
   });
 
-  it("keeps loaded readers while another provider holds the update lock", async () => {
+  it("opens cached readers while another provider holds the update lock", async () => {
     let received: () => void = () => {};
     const started = new Promise<void>((resolve) => {
       received = resolve;
@@ -225,19 +223,20 @@ describe("DN42 SDK provider", () => {
     try {
       first.setEnabled(true);
       await first.refresh();
-      second.setEnabled(true);
-      await second.refresh();
       stall = true;
       const pending = first.refresh();
       await started;
       const before = requests;
-      await expect(second.refresh()).resolves.toBeUndefined();
+      second.setEnabled(true);
+      const updating = second.refresh();
+      await vi.waitFor(() => {
+        expect(second.lookup("172.20.0.1")?.asn).toBe(4242420001);
+      });
       expect(requests).toBe(before);
-      expect(second.lookup("172.20.0.1")?.asn).toBe(4242420001);
-      first.setEnabled(false);
-      await pending;
       stall = false;
-      await second.refresh();
+      first.setEnabled(false);
+      await Promise.all([pending, updating]);
+      expect(requests).toBe(before + 1);
     } finally {
       first.dispose();
       second.dispose();

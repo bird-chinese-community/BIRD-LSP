@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { createDn42Intel } from "../src/dn42.js";
@@ -114,7 +114,8 @@ it("loads a release that another provider activated in the shared cache", async 
     await second.refresh();
     expect([name(first), name(second)]).toEqual(["Version-1", "Version-1"]);
 
-    current = release("Version-2", "2026-11-11T00:00:00Z");
+    // The index can change independently of the release metadata.
+    current = release("Version-2", "2026-11-10T00:00:00Z");
     await first.refresh();
     await second.refresh();
     expect([name(first), name(second)]).toEqual(["Version-2", "Version-2"]);
@@ -125,13 +126,35 @@ it("loads a release that another provider activated in the shared cache", async 
   }
 });
 
-it("waits for its aborted task to release the cache lock after re-enabling", async () => {
-  // A large artifact keeps checksum verification, which holds the lock, busy.
-  const current = {
-    ...release("Version-1", "2026-11-10T00:00:00Z"),
-    "LICENSE-Unicode.txt": Buffer.alloc(24 * 1024 * 1024, 0x20),
-  };
+it("repairs a damaged cache even when the published checksums are unchanged", async () => {
+  const current = release("Version-1", "2026-11-10T00:00:00Z");
   const baseUrl = await serve(() => current);
+  const dir = await cacheDir();
+  const intel = createDn42Intel({ cacheDir: dir, baseUrl });
+  try {
+    intel.setEnabled(true);
+    await intel.refresh();
+    const cache = join(dir, "typescript", "v2");
+    const { version } = JSON.parse(
+      await readFile(join(cache, "current.json"), "utf8"),
+    ) as { version: string };
+    const index = join(cache, version, "asn-index.json");
+    await writeFile(index, "truncated");
+    await intel.refresh();
+    expect(await readFile(index)).toEqual(current["asn-index.json"]);
+    expect(intel.lookupAsn(4242420001)?.as_name).toBe("Version-1");
+  } finally {
+    intel.dispose();
+  }
+});
+
+it("waits for its aborted task to release the cache lock after re-enabling", async () => {
+  const current = release("Version-1", "2026-11-10T00:00:00Z");
+  let requests = 0;
+  const baseUrl = await serve(() => {
+    requests++;
+    return current;
+  }, 20);
   const errors: Error[] = [];
   const intel = createDn42Intel({
     cacheDir: await cacheDir(),
@@ -140,13 +163,12 @@ it("waits for its aborted task to release the cache lock after re-enabling", asy
   });
   try {
     intel.setEnabled(true);
-    await intel.refresh();
+    const pending = intel.refresh();
+    await vi.waitFor(() => expect(requests).toBeGreaterThan(0));
     intel.setEnabled(false);
+    expect(intel.lookupAsn(4242420001)).toBeUndefined();
     intel.setEnabled(true);
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    intel.setEnabled(false);
-    intel.setEnabled(true);
-    await intel.refresh();
+    await Promise.all([pending, intel.refresh()]);
     expect(errors).toEqual([]);
     expect(intel.lookupAsn(4242420001)?.as_name).toBe("Version-1");
   } finally {
@@ -174,13 +196,8 @@ it("waits quietly while another provider holds the cache lock", async () => {
     const download = first.refresh();
     await new Promise((resolve) => setTimeout(resolve, 100));
     second.setEnabled(true);
-    await second.refresh();
-    expect(second.lookupAsn(4242420001)).toBeUndefined();
-    await download;
-    await vi.waitFor(
-      () => expect(second.lookupAsn(4242420001)?.as_name).toBe("Version-1"),
-      { timeout: 6000, interval: 100 },
-    );
+    await Promise.all([download, second.refresh()]);
+    expect(second.lookupAsn(4242420001)?.as_name).toBe("Version-1");
     expect(errors).toEqual([]);
   } finally {
     first.dispose();
