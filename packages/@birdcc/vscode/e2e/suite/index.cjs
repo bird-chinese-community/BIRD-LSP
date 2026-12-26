@@ -12,6 +12,7 @@ assert.ok(manifest.name, "manifest.name is required");
 
 const EXTENSION_ID = `${manifest.publisher}.${manifest.name}`;
 const COMMAND_IDS = [
+  "bird2-lsp.showStatus",
   "bird2-lsp.restartLanguageServer",
   "bird2-lsp.enableLanguageServer",
   "bird2-lsp.disableLanguageServer",

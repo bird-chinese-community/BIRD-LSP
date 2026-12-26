@@ -40,7 +40,7 @@ code --install-extension bird2-lsp.vsix
 
 - VS Code 1.100 or newer.
 - Node.js and `@birdcc/cli` are not required. The extension package contains `@birdcc/lsp` and its dependencies, and the extension starts `node_modules/@birdcc/lsp/dist/server.js` with the VS Code executable (`ELECTRON_RUN_AS_NODE=1`).
-- Fallback validation runs the BIRD binary (`bird -p -c {file}` by default) and needs BIRD 2 or BIRD 3 on the machine. Without it, the validator reports the failed command as an error on the first line of the file. Language server features do not use the BIRD binary.
+- Fallback validation runs the BIRD binary (`bird -p -c {file}` by default) and needs BIRD 2 or BIRD 3 on the machine. If VS Code cannot find the command, select **Open Settings** in the notification and enter the full command, for example `/usr/sbin/bird -p -c {file}`. Language server features do not use the BIRD binary.
 - The extension manifest does not declare support for untrusted workspaces, so VS Code keeps the extension disabled in Restricted Mode until you trust the workspace.
 
 ## Features
@@ -57,7 +57,7 @@ code --install-extension bird2-lsp.vsix
 | ASN information              | Completion, hover, and inlay hints for AS numbers, read from the BGP.Tools OpenDB snapshot bundled in `@birdcc/intel`. No network requests are made.                                                                                                                                                                                                                         |
 | Snippets                     | 40 snippets, listed under Snippets below.                                                                                                                                                                                                                                                                                                                                    |
 | Fallback validation          | Runs `bird -p` on saved files when the language server is off or failed, described under Fallback validation below.                                                                                                                                                                                                                                                          |
-| Status bar                   | Shows `BIRD2: LSP`, `Starting`, `Stopping`, `Idle`, `Error`, or `Fallback`. Clicking it restarts the server, opens the output channel, or runs validation, depending on the state.                                                                                                                                                                                           |
+| Status bar                   | Select `BIRD` in a BIRD editor to see the server state and choose an action. The menu lists validation for saved files when enabled and puts Show Output first if the server fails. Press Escape to cancel. |
 
 The language server provides diagnostics, completion, hover, definitions, references, document symbols, document formatting, ASN features, and inlay hints for ASNs and function return types. The extension host registers its own providers for Format Document, Format Selection, function return-type hover and inlay hints, and keyword hover while the server is not running for a file. It also runs fallback validation and updates the status bar item. Snippets come from the extension manifest.
 
@@ -108,6 +108,7 @@ Changing `serverPath` or `trace.server` restarts the language server, and changi
 
 | Command                         | ID                                 | Action                                                                                                                      |
 | ------------------------------- | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| BIRD2: Show Status and Actions  | `bird2-lsp.showStatus`             | Open the status bar menu for the active BIRD document.                                                                     |
 | BIRD2: Restart Language Server  | `bird2-lsp.restartLanguageServer`  | Stop and start the language server.                                                                                         |
 | BIRD2: Enable Language Server   | `bird2-lsp.enableLanguageServer`   | Set `bird2-lsp.enabled` to `true` in the settings of the active file's workspace folder, else the workspace, else the user. |
 | BIRD2: Disable Language Server  | `bird2-lsp.disableLanguageServer`  | Set `bird2-lsp.enabled` to `false` in the same settings target.                                                             |
@@ -118,7 +119,7 @@ Changing `serverPath` or `trace.server` restarts the language server, and changi
 | BIRD2: Open Documentation       | `bird2-lsp.showDocumentation`      | Open the extension's package page on GitHub.                                                                                |
 | BIRD2: Reload Configuration     | `bird2-lsp.reloadConfiguration`    | Read the extension settings again.                                                                                          |
 
-Validate Active Document and Format Active Document appear in the editor context menu of `bird2` files and are hidden from the Command Palette for other files.
+In a trusted workspace, Format Active Document appears in the editor context menu and Command Palette for BIRD documents. Validate Active Document also requires a file on disk and `bird2-lsp.validation.enabled`.
 
 ## Snippets
 
