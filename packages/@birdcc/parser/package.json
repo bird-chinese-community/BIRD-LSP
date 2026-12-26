@@ -18,17 +18,20 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
-    }
+    },
+    "./queries/*.scm": "./queries/*.scm"
   },
   "sideEffects": false,
   "files": [
     "dist/**",
+    "queries/*.scm",
     "README.md",
     "LICENSE"
   ],
   "scripts": {
     "build:grammar": "tree-sitter generate && oxfmt . && node scripts/sync-wasm-paths.mjs",
     "build:wasm": "tree-sitter build --wasm && node scripts/sync-wasm-paths.mjs",
+    "preview:zed": "node scripts/preview-zed.mjs",
     "build": "tsc -p tsconfig.json && node scripts/sync-wasm-paths.mjs",
     "ci:parser": "pnpm run build:grammar && pnpm run lint && pnpm run test && pnpm run build && pnpm run typecheck && pnpm run format",
     "typecheck": "tsc -p tsconfig.json --noEmit",

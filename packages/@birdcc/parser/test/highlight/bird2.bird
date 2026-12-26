@@ -1,0 +1,50 @@
+# BIRD 2.19.1
+router id 192.0.2.1;
+# <- keyword
+#         ^ number
+define LOCAL_AS = 64512;
+#      ^ constant
+define PREFIXES = [ 198.51.100.0/24{24,28} ];
+#                   ^ number
+
+function permitted(prefix candidate) -> bool {
+#        ^ function
+#                  ^ type
+#                         ^ variable.parameter
+    return candidate ~ PREFIXES;
+#                    ^ operator
+}
+
+filter inbound {
+    if defined(bgp_path) && bgp_path.len > 3 then reject;
+#      ^ function
+#              ^ variable.special
+#                        ^ operator
+#                                    ^ property
+    if permitted(net) then accept;
+    reject;
+}
+
+template bgp common {
+    local as LOCAL_AS;
+    ipv4 {
+        import filter inbound;
+#                     ^ function
+        export none;
+    };
+}
+
+protocol bgp edge from common {
+#        ^ type
+#            ^ label
+#                      ^ label
+    neighbor 192.0.2.2 as 64513;
+#            ^ number
+}
+
+protocol ospf v2 backbone {
+#             ^ type
+    ipv4 { import all; };
+    area 0 { interface "eth*" { cost 10; }; };
+#                      ^ string
+}
