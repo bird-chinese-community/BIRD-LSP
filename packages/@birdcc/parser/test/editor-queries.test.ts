@@ -41,6 +41,7 @@ describe("BIRD editor queries", () => {
       "bird.conf",
       "bird2.conf",
       "bird3.conf",
+      "bird6.conf",
     ]);
   });
 
@@ -53,16 +54,16 @@ describe("BIRD editor queries", () => {
         "property:len",
         "type:v2",
         "number:198.51.100.0/24{24,28}",
-        "label:common",
+        "module:common",
         "operator:&&",
       ],
     ],
     [
       "bird3",
       [
-        "label:routers",
-        "label:upstream",
-        "variable.special:source",
+        "module:routers",
+        "module:upstream",
+        "attribute:source",
         "number:2001:db8::2",
         "constant:RTS_STATIC",
         "boolean:yes",
@@ -150,10 +151,10 @@ describe("BIRD editor queries", () => {
     `,
     );
     const tokens = result.flat().map(({ name, text }) => `${name}:${text}`);
-    expect(tokens).toContain("label:host");
+    expect(tokens).toContain("module:host");
     expect(tokens).toContain("function:prefix");
     expect(tokens).toContain("property:len");
-    expect(tokens).toContain("variable.special:bgp_otc");
+    expect(tokens).toContain("attribute:bgp_otc");
     expect(tokens).not.toContain("keyword:host");
     expect(tokens).not.toContain("keyword:prefix");
   });
@@ -170,7 +171,7 @@ describe("BIRD editor queries", () => {
     ]) {
       expect(types).toContainEqual({ name: "type", text });
     }
-    expect(captures).toContainEqual({ name: "label", text: "vpn_multicast4" });
+    expect(captures).toContainEqual({ name: "module", text: "vpn_multicast4" });
     expect(types).not.toContainEqual({ name: "type", text: "vpn_multicast4" });
   });
 

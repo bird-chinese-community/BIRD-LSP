@@ -34,7 +34,7 @@ protocol bgp transit_peer {
     vpn4 multicast { table vpn_multicast4; import all; export none; };
 #   ^ type
 #        ^ type
-#                          ^ label
+#                          ^ module
     vpn6 multicast { table vpn_multicast6; import all; export none; };
 #        ^ type
     flow4 { table flows4; import all; export none; };

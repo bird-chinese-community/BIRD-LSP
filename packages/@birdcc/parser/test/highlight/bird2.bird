@@ -18,7 +18,7 @@ function permitted(prefix candidate) -> bool {
 filter inbound {
     if defined(bgp_path) && bgp_path.len > 3 then reject;
 #      ^ function
-#              ^ variable.special
+#              ^ attribute
 #                        ^ operator
 #                                    ^ property
     if permitted(net) then accept;
@@ -36,8 +36,8 @@ template bgp common {
 
 protocol bgp edge from common {
 #        ^ type
-#            ^ label
-#                      ^ label
+#            ^ module
+#                      ^ module
     neighbor 192.0.2.2 as 64513;
 #            ^ number
 }

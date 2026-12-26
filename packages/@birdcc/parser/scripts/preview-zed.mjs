@@ -1,5 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { copyFile, cp, mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  cp,
+  mkdir,
+  mkdtemp,
+  readFile,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import manifest from "../tree-sitter.json" with { type: "json" };
@@ -26,6 +33,16 @@ await copyFile(
 );
 await copyFile(join(root, "LICENSE"), join(extension, "LICENSE"));
 await cp(join(root, "queries"), language, { recursive: true });
+
+// Zed themes use different names for protocol instances and route attributes.
+const highlights = join(language, "highlights.scm");
+const query = await readFile(highlights, "utf8");
+await writeFile(
+  highlights,
+  query
+    .replaceAll("@module", "@label")
+    .replaceAll("@attribute", "@variable.special"),
+);
 
 await writeFile(
   join(extension, "extension.toml"),

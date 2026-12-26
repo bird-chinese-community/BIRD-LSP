@@ -120,7 +120,7 @@ const url = import.meta.resolve("@birdcc/parser/queries/highlights.scm");
 const highlights = await readFile(new URL(url), "utf8");
 ```
 
-Tree-sitter selects BIRD for `.bird`, `.bird2`, `.bird3`, `.bird6`, `bird.conf`, `bird2.conf`, and `bird3.conf`. For another filename, select the `source.bird` scope explicitly. This association applies to Tree-sitter clients. The language server has its own file detection settings.
+Tree-sitter selects BIRD for `.bird`, `.bird2`, `.bird3`, `.bird6`, `bird.conf`, `bird2.conf`, `bird3.conf` and `bird6.conf`. For another filename, select the `source.bird` scope explicitly. This association applies to Tree-sitter clients. The language server has its own file detection settings.
 
 The queries use syntax nodes and fields from this GPL-3.0-only parser. The [TextMate grammar](https://github.com/bird-chinese-community/BIRD-tm-language-grammar) maintains its own MPL-2.0 rules. The table maps the main scope families to editor captures.
 
@@ -130,10 +130,10 @@ The queries use syntax nodes and fields from this GPL-3.0-only parser. The [Text
 | `constant.numeric.*`                                             | `@number` for numbers, addresses, ranges and prefixes                     |
 | `constant.language.*`                                            | `@boolean`, `@constant.builtin`, `@constant`                              |
 | `entity.name.type.protocol`, `storage.type`                      | `@type` for protocols, variants, channels, tables and parameter types     |
-| `entity.name.function.protocol`, `entity.name.function.template` | `@label` for declarations and template references                         |
+| `entity.name.function.protocol`, `entity.name.function.template` | `@module` for declarations and template references                        |
 | `entity.name.function.*`, `support.function.builtin`             | `@function` for filters, definitions and calls                            |
 | `keyword.control.*`, `keyword.operator.*`, `punctuation.*`       | `@keyword`, `@operator`, `@punctuation.bracket`, `@punctuation.delimiter` |
-| `variable.other.*`, `support.variable.*`                         | `@variable`, `@variable.parameter`, `@variable.special`, `@property`      |
+| `variable.other.*`, `support.variable.*`                         | `@variable`, `@variable.parameter`, `@attribute`, `@property`             |
 
 The outline includes anonymous protocols by type. Function and filter bodies use the function text object. Protocols and templates use the class text object.
 
@@ -147,7 +147,9 @@ After generating the grammar, run `pnpm --filter @birdcc/parser exec tree-sitter
 
 From a Git checkout of BIRD-LSP, run `pnpm --filter @birdcc/parser preview:zed`. The command prints the path of a new Zed user data directory under `.tmp/` at the repository root. On Linux, open a configuration in that profile with `zed --user-data-dir "<printed path>" path/to/bird.conf`.
 
-The preview copies the checked-in WASM and queries into the profile. Run the command again after changing either file set. Close that Zed window before removing its preview directory. The preview provides editor queries and comment toggling. Language server features and extension registry installation are separate work in [issue 25](https://github.com/bird-chinese-community/BIRD-tm-language-grammar/issues/25).
+The preview copies the checked-in WASM and queries into the profile. It maps `@module` to `@label` and `@attribute` to `@variable.special` for [Zed themes](https://zed.dev/docs/extensions/languages). Run the command again after changing either file set. Close the Zed window before removing its preview directory.
+
+The preview provides editor queries and comment toggling. [Issue 25](https://github.com/bird-chinese-community/BIRD-tm-language-grammar/issues/25) tracks the language server adapter and registry installation.
 
 ## Grammar and WASM
 
