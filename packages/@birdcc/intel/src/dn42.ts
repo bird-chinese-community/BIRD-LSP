@@ -1,9 +1,7 @@
-import { readFile } from "node:fs/promises";
 import { isIP } from "node:net";
-import { join } from "node:path";
-import { isDeepStrictEqual } from "node:util";
 import {
   downloadRelease,
+  isDn42IpdbError,
   openCachedBundle,
   type AsnInfo,
   type Bundle,
@@ -12,9 +10,7 @@ import {
 
 const CHECK_INTERVAL = 24 * 60 * 60 * 1000;
 const RETRY_INTERVAL = 60 * 60 * 1000;
-// Another process holds the cache lock for the whole download.
-const LOCK_RETRY_INTERVAL = 2_000;
-// The SDK applies one deadline to the whole release (about 12 MB).
+// Covers the writer lock and all seven artifacts.
 const DOWNLOAD_TIMEOUT = 10 * 60 * 1000;
 
 export interface Dn42IpInfo {
@@ -74,26 +70,13 @@ export function createDn42Intel(options: Dn42IntelOptions): Dn42Intel {
     timer.unref();
   };
 
-  async function loadCache(version: number): Promise<void> {
-    const loaded = await openCachedBundle(options.cacheDir);
+  function activate(version: number, loaded: Bundle): void {
     if (!active(version)) {
       loaded.close();
       return;
     }
     bundle?.close();
     bundle = loaded;
-  }
-
-  // Another process sharing the cache may have activated a newer release.
-  async function isLoaded(directory: string): Promise<boolean> {
-    if (!bundle) return false;
-    const metadata = await readFile(join(directory, "metadata.json"), "utf8")
-      .then((text): unknown => JSON.parse(text))
-      .catch((error: NodeJS.ErrnoException) => {
-        if (error.code === "ENOENT") return undefined;
-        throw error;
-      });
-    return isDeepStrictEqual(metadata, bundle.releaseMetadata());
   }
 
   function refresh(): Promise<void> {
@@ -112,39 +95,35 @@ export function createDn42Intel(options: Dn42IntelOptions): Dn42Intel {
         request.signal.throwIfAborted();
         if (!bundle) {
           try {
-            await loadCache(version);
+            activate(version, await openCachedBundle(options.cacheDir));
           } catch (error) {
-            const failure = error as NodeJS.ErrnoException;
-            if (failure.code === "ELOCKED") throw error;
-            if (failure.code !== "ENOENT" && active(version))
+            if (
+              active(version) &&
+              !isDn42IpdbError(error, "DN42_CACHE_MISSING")
+            )
               report(
-                new Error(`Opening DN42 cache failed: ${failure.message}`, {
-                  cause: error,
-                }),
+                new Error(
+                  `Opening DN42 cache failed: ${error instanceof Error ? error.message : String(error)}`,
+                  {
+                    cause: error,
+                  },
+                ),
               );
           }
         }
         request.signal.throwIfAborted();
-        const result = await downloadRelease({
+        const { bundle: verified } = await downloadRelease({
           cacheDir: options.cacheDir,
           baseURL: options.baseUrl,
           signal: request.signal,
           timeoutMs: DOWNLOAD_TIMEOUT,
         });
-        request.signal.throwIfAborted();
-        if (
-          active(version) &&
-          (result.changed || !(await isLoaded(result.directory)))
-        )
-          await loadCache(version);
-        failures = 0;
+        // A different writer can replace the pointer before we resume here.
+        activate(version, verified);
+        if (active(version)) failures = 0;
       } catch (error) {
         request.abort();
         if (active(version)) {
-          if ((error as NodeJS.ErrnoException).code === "ELOCKED") {
-            delay = LOCK_RETRY_INTERVAL;
-            return;
-          }
           failures++;
           delay = Math.min(
             RETRY_INTERVAL * 2 ** (failures - 1),
@@ -229,9 +208,7 @@ export function createDn42Intel(options: Dn42IntelOptions): Dn42Intel {
       return bundle.lookupAsn(asn);
     },
     release() {
-      const tag =
-        enabled && bundle ? bundle.releaseMetadata().release_tag : undefined;
-      return typeof tag === "string" ? tag : undefined;
+      return bundle?.releaseMetadata().release_tag;
     },
     refresh,
     dispose() {
