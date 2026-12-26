@@ -2604,6 +2604,7 @@ describe("@birdcc/parser tree-sitter", () => {
         {
           kind: "static-route",
           routeTarget: "flow4",
+          routeTargetRange: { line: 8, column: 15, endLine: 8, endColumn: 20 },
           destinationType: "other",
         },
       ]);

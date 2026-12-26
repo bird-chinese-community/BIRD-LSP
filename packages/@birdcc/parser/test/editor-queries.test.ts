@@ -87,6 +87,9 @@ describe("BIRD editor queries", () => {
         "number:192.0.2.42",
         "type:flow6",
         "type:pair",
+        "type:rd",
+        "type:mac",
+        "type:bytestring",
       ],
     ],
     [
@@ -108,6 +111,64 @@ describe("BIRD editor queries", () => {
       expect(tokens).toEqual(expect.arrayContaining([...expected]));
     },
   );
+
+  it("keeps FlowSpec components separate from members, route attributes and Direct switches", async () => {
+    const captures = (await matches("highlights", fixture("flowspec"))).flat();
+    const texts = (name: string) =>
+      captures
+        .filter((capture) => capture.name === name)
+        .map(({ text }) => text);
+    const keywords = texts("keyword");
+    expect(keywords.filter((word) => word === "dst")).toHaveLength(4);
+    expect(keywords.filter((word) => word === "dport")).toHaveLength(4);
+    expect(keywords).toEqual(
+      expect.arrayContaining([
+        "else",
+        "offset",
+        "next",
+        "header",
+        "tcp",
+        "flags",
+        "route",
+        "proto",
+      ]),
+    );
+    expect(texts("constant.builtin")).toEqual(
+      expect.arrayContaining(["is_fragment", "first_fragment"]),
+    );
+    expect(texts("type")).toEqual(
+      expect.arrayContaining(["prefix", "set", "flow4", "flow6"]),
+    );
+    expect(texts("property")).toContain("dst");
+    expect(keywords).not.toContain("prefix");
+    expect(texts("attribute")).not.toContain("proto");
+  });
+
+  it("distinguishes the EVPN route attribute from its net property", async () => {
+    const captures = (
+      await matches(
+        "highlights",
+        "filter has_esi { if defined(evpn_esi) then print net.evpn_esi; reject; }",
+      )
+    ).flat();
+    const names = captures
+      .filter(({ text }) => text === "evpn_esi")
+      .map(({ name }) => name);
+    expect(names.filter((name) => name === "attribute")).toHaveLength(1);
+    expect(names.filter((name) => name === "property")).toHaveLength(1);
+  });
+
+  it("matches braces and indents for a FlowSpec value inside a function", async () => {
+    const input =
+      "function f() -> prefix { return flow4 { dst 192.0.2.0/24; }; }";
+    const pairs = await matches("brackets", input);
+    expect(pairs.filter(([open]) => open?.text === "{")).toHaveLength(2);
+    const indents = await matches("indents", input);
+    expect(indents.flat()).toContainEqual({
+      name: "indent",
+      text: "{ dst 192.0.2.0/24; }",
+    });
+  });
 
   it("pairs a path mask with its nested ASN set", async () => {
     const input = "filter f { if bgp_path !~ [= * [1, 2] ? * =] then reject; }";
@@ -148,6 +209,7 @@ describe("BIRD editor queries", () => {
         ipv4 { import where net.len <= 24; export none; };
       }
       filter prefix { if defined(bgp_otc) then reject; accept; }
+      filter from_edge { if proto = "edge" then accept; reject; }
     `,
     );
     const tokens = result.flat().map(({ name, text }) => `${name}:${text}`);
@@ -155,6 +217,7 @@ describe("BIRD editor queries", () => {
     expect(tokens).toContain("function:prefix");
     expect(tokens).toContain("property:len");
     expect(tokens).toContain("attribute:bgp_otc");
+    expect(tokens).toContain("attribute:proto");
     expect(tokens).not.toContain("keyword:host");
     expect(tokens).not.toContain("keyword:prefix");
   });

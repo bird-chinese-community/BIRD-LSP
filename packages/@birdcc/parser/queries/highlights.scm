@@ -58,14 +58,33 @@
   (expression_atom (identifier) @attribute)
   (phrase_clause (identifier) @attribute)
  ]
-  (#match? @attribute "^(net|source|dest|gw|proto|preference|bgp_(path|community|large_community|ext_community|local_pref|med|next_hop|origin|otc))$"))
+  (#match? @attribute "^(net|source|dest|gw|proto|preference|evpn_esi|bgp_(path|community|large_community|ext_community|local_pref|med|next_hop|origin|otc))$"))
 (parameter_list (identifier) @variable.parameter)
-((parameter_list (identifier) @type)
+([
+  (parameter_list (identifier) @type)
+  (function_declaration body: (block (expression_statement (phrase_clause . (identifier) @type . (identifier)))))
+  (filter_declaration body: (block (expression_statement (phrase_clause . (identifier) @type . (identifier)))))
+  (filter_block_clause (block (expression_statement (phrase_clause . (identifier) @type . (identifier)))))
+ ]
   (#any-of? @type "int" "bool" "ip" "prefix" "string" "bgppath"
     "pair" "quad" "ec" "lc" "clist" "eclist" "lclist" "set" "bytes" "rd"
     "bytestring" "bgpmask" "mac" "route" "enum"))
+((expression_statement (phrase_clause . (identifier) . (identifier) @type . (identifier)))
+  (#eq? @type "set"))
 (return_annotation (identifier) @type)
 (return_annotation ["enum" "set"] @type)
+
+((case_statement body: (block (expression_statement (phrase_clause (identifier) @keyword))))
+  (#any-of? @keyword "else" "if" "then" "case" "return" "accept" "reject" "error" "print" "printn"))
+
+; In a FlowSpec value, proto names a component and dst can take an offset.
+(flow_component name: (identifier) @keyword)
+((flow_component value: (phrase_clause (identifier) @keyword))
+  (#any-of? @keyword "header" "flags" "type" "code" "offset"))
+((flow_component value: (phrase_clause (identifier) @constant.builtin))
+  (#any-of? @constant.builtin "dont_fragment" "is_fragment" "first_fragment" "last_fragment"))
+((expression_statement (phrase_clause . (identifier) @keyword . (flow_literal)))
+  (#eq? @keyword "route"))
 
 ; Protocol clauses can contain operators outside filter expressions.
 ((raw_token) @operator
@@ -78,7 +97,12 @@
   (#any-of? @boolean "on" "off" "yes" "no" "true" "false"))
 
 ((expression_statement (phrase_clause . (identifier) @keyword))
-  (#any-of? @keyword "area" "interface" "cost" "threads" "default" "host" "prefix"))
+  (#any-of? @keyword "area" "interface" "cost" "threads" "default"))
+([
+  (protocol_declaration body: (block (expression_statement (phrase_clause . (identifier) @keyword))))
+  (template_declaration body: (block (expression_statement (phrase_clause . (identifier) @keyword))))
+ ]
+  (#any-of? @keyword "host" "prefix"))
 ((expression_statement
     (phrase_clause . (identifier) @keyword . (identifier) @keyword))
   (#any-of? @keyword "ignore" "otc"))

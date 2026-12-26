@@ -107,6 +107,37 @@ describe("@birdcc/parser operator precedence", () => {
     }
   });
 
+  it("distinguishes a FlowSpec channel from network values in the same config", async () => {
+    const parser = await getParser();
+    const tree = parser.parse(`
+      function traffic() -> prefix {
+        return flow6 { dst 2001:db8::/32; dport 443; };
+      }
+      protocol static flows {
+        flow4 { import all; export none; };
+        route flow4 { dst 192.0.2.0/24; proto 6; };
+      }
+    `);
+    if (!tree) throw new Error("Parser returned no tree");
+    try {
+      expect(tree.rootNode.hasError).toBe(false);
+      const nodes = (type: string) => tree.rootNode.descendantsOfType(type);
+      expect(nodes("channel_type").map((node) => node.text)).toEqual(["flow4"]);
+      expect(
+        nodes("flow_literal").map(
+          (node) => node.childForFieldName("family")?.text,
+        ),
+      ).toEqual(["flow6", "flow4"]);
+      expect(
+        nodes("flow_component").map(
+          (node) => node.childForFieldName("name")?.text,
+        ),
+      ).toEqual(["dst", "dport", "dst", "proto"]);
+    } finally {
+      tree.delete();
+    }
+  });
+
   it("groups logical operators left to right as in conf/confbase.Y", async () => {
     expect(await parseCondition("!!a || b && c")).toEqual({
       operator: "&&",

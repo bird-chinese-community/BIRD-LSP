@@ -4414,10 +4414,16 @@ const parseStaticRouteStatement = (
     }
   }
 
-  const routeTargetNodes =
-    destinationIndex === -1
-      ? phraseNodes.slice(1)
-      : phraseNodes.slice(1, destinationIndex);
+  const routeTargetNodes = phraseNodes.slice(
+    1,
+    destinationIndex === -1 ? undefined : destinationIndex,
+  );
+  // The static route target spans only the address family of a FlowSpec value.
+  if (routeTargetNodes[0]?.type === "flow_literal") {
+    const family = routeTargetNodes[0].childForFieldName("family");
+    if (!isPresentNode(family)) return undefined;
+    routeTargetNodes[0] = family;
+  }
   const routeTargetStart = routeTargetNodes[0];
   const routeTargetEnd = routeTargetNodes.at(-1);
   if (!isNode(routeTargetStart) || !isNode(routeTargetEnd)) {

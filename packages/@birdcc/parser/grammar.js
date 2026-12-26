@@ -762,7 +762,16 @@ export default grammar({
       ),
 
     phrase_clause: ($) =>
-      repeat1(choice($._statement_atom, ",", ":", "..", $.phrase_operator)),
+      repeat1(
+        choice(
+          $._statement_atom,
+          $.flow_literal,
+          ",",
+          ":",
+          "..",
+          $.phrase_operator,
+        ),
+      ),
 
     phrase_operator: () => token(choice("!", ...binaryLevels.flat())),
 
@@ -950,8 +959,21 @@ export default grammar({
         ),
       ),
 
+    // A bare flow4 or flow6 block starts a channel. After a route, an
+    // assignment or a return, the same keywords introduce a network value.
     flow_literal: ($) =>
-      seq(field("family", choice("flow4", "flow6")), field("body", $.block)),
+      prec(
+        -1,
+        seq(
+          field("family", choice("flow4", "flow6")),
+          field("body", alias($._flow_block, $.block)),
+        ),
+      ),
+
+    _flow_block: ($) => seq("{", repeat($.flow_component), "}"),
+
+    flow_component: ($) =>
+      seq(field("name", $.identifier), field("value", $.phrase_clause), ";"),
 
     path_mask: ($) =>
       seq(

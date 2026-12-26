@@ -137,9 +137,13 @@ The queries use syntax nodes and fields from this GPL-3.0-only parser. The [Text
 
 The outline includes anonymous protocols by type. Function and filter bodies use the function text object. Protocols and templates use the class text object.
 
-In filters, the queries highlight route distinguishers and MAC addresses as numbers, byte strings as strings, and empty paths and community lists as built-in constants. BGP path masks expose their operators, ranges and nested ASN sets. FlowSpec expressions expose their address family.
+In filters, the queries highlight route distinguishers and MAC addresses as numbers, byte strings as strings, and empty paths and community lists as built-in constants. BGP path masks expose their operators, ranges and nested ASN sets. The queries distinguish a `prefix set` declaration from the Direct protocol's `prefix` switch and the `evpn_esi` route attribute from the `net.evpn_esi` property.
 
-Some protocol phrases still parse as `phrase_clause` or `generic_clause` and keep the default variable style. The queries only highlight standalone operators in recovery tokens. Top-level FlowSpec directives and CLI commands still lack dedicated captures. [BIRD-tm-language-grammar issue 25](https://github.com/bird-chinese-community/BIRD-tm-language-grammar/issues/25) tracks Zed packaging and remaining coverage.
+FlowSpec values in static routes, assignments, return statements and function arguments expose their address family and components. For example, `proto` names a component in `flow4 { proto 6; }` and a route attribute in a filter condition. A `flow4` or `flow6` channel keeps its import and export policies.
+
+At the top level, use `flow4 table flowtab4;` to declare a table. A standalone `flow4 { ... };` block produces a syntax error.
+
+Some protocol phrases still parse as `phrase_clause` or `generic_clause` and keep the default variable style. The queries only highlight standalone operators in recovery tokens. CLI commands still lack dedicated captures. [BIRD-tm-language-grammar issue 25](https://github.com/bird-chinese-community/BIRD-tm-language-grammar/issues/25) tracks Zed packaging and remaining coverage.
 
 After generating the grammar, run `pnpm --filter @birdcc/parser exec tree-sitter test` for native highlight assertions and `pnpm --filter @birdcc/parser test` for the queries against the packaged WASM.
 
