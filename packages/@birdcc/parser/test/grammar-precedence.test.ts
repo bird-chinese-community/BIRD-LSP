@@ -59,6 +59,48 @@ const parseCondition = async (
 };
 
 describe("@birdcc/parser operator precedence", () => {
+  it("distinguishes filter members and division from IPv4 and IPv6 prefixes", async () => {
+    const parser = await getParser();
+    const tree = parser.parse(`
+      define SUBNETS = [ 10.0.0.0/8+, 2001:db8::/32{48,64}, ::/0- ];
+      define INVALID = 192.0.2.0/invalid;
+      filter inbound {
+        if net ~ [example/24, 2001:db8::zz/64] then reject;
+        if bgp_path.first != 64512 && net.len > 24 then reject;
+        if net.evpn_esi = 1 then reject;
+        if bgp_path.len/2 > 8 then reject;
+        bgp_community.add((64512,42));
+      }
+    `);
+    if (!tree) throw new Error("Parser returned no tree");
+
+    try {
+      const nodes = (type: string) =>
+        tree.rootNode.descendantsOfType(type).map((node) => node.text);
+      expect(tree.rootNode.hasError).toBe(false);
+      expect(nodes("member_expression")).toEqual([
+        "bgp_path.first",
+        "net.len",
+        "net.evpn_esi",
+        "bgp_path.len",
+        "bgp_community.add",
+      ]);
+      expect(nodes("prefix_literal")).toEqual([
+        "10.0.0.0/8+",
+        "2001:db8::/32{48,64}",
+        "::/0-",
+      ]);
+      expect(nodes("prefix_candidate")).toEqual([
+        "192.0.2.0/invalid",
+        "example/24",
+        "2001:db8::zz/64",
+      ]);
+      expect(nodes("/")).toEqual(["/"]);
+    } finally {
+      tree.delete();
+    }
+  });
+
   it("binds arithmetic tighter than comparison", async () => {
     expect(await parseCondition("a + 1 > b * 2")).toEqual({
       operator: ">",

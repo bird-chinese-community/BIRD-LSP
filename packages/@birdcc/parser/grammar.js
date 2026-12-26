@@ -1,5 +1,10 @@
 const commaSep1 = (rule) => seq(rule, repeat(seq(",", rule)));
 
+// Start with a dotted address or a colon so a member like bgp_path.len
+// and the division that follows it remain separate tokens in expressions.
+const prefixStart = /([0-9]+\.[0-9.]+|[0-9A-Fa-f]*:[0-9A-Fa-f:.]+)\//;
+const prefixPart = /[^{}\s"';#,()\x5b\x5d]+/;
+
 export default grammar({
   name: "bird",
 
@@ -52,10 +57,13 @@ export default grammar({
     ip_literal: ($) => choice($.ipv4_literal, $.ipv6_literal),
     prefix_literal: () =>
       token(
-        prec(3, /[0-9A-Fa-f:.]+\/[0-9]{1,3}([+-]|\{[0-9]{1,3},[0-9]{1,3}\})?/),
+        prec(
+          3,
+          seq(prefixStart, /[0-9]{1,3}([+-]|\{[0-9]{1,3},[0-9]{1,3}\})?/),
+        ),
       ),
-    prefix_candidate: () =>
-      token(prec(1, /[^{}\s"';#,\[\]\(\)]+\/[^{}\s"';#,\[\]\(\)]+/)),
+    // Keep invalid addresses in sets and definitions intact for the linter.
+    prefix_candidate: () => token(prec(1, seq(prefixPart, "/", prefixPart))),
     range_literal: () => token(prec(2, /[0-9A-Za-z_.:-]+\.\.[0-9A-Za-z_.:-]+/)),
     tuple_literal: ($) =>
       seq(
@@ -248,7 +256,7 @@ export default grammar({
         optional(";"),
       ),
 
-    timeformat_iso_statement: ($) =>
+    timeformat_iso_statement: () =>
       seq(
         "timeformat",
         field("scope", choice("route", "protocol", "base", "log")),
@@ -258,7 +266,7 @@ export default grammar({
         ";",
       ),
 
-    cli_timeformat_iso_statement: ($) =>
+    cli_timeformat_iso_statement: () =>
       seq(
         "timeformat",
         field("format", "iso"),
@@ -779,7 +787,7 @@ export default grammar({
         $.number,
         $.ip_literal,
         $.prefix_literal,
-        $.prefix_candidate,
+        alias(token(prec(1, seq(prefixStart, prefixPart))), $.prefix_candidate),
         $.function_call,
         $.member_expression,
         $.set_literal,
