@@ -99,6 +99,44 @@ Filter and function declarations expose `statements` (`if`, `accept`, `reject`, 
 
 `parseBirdConfig` does not throw when the runtime fails to load. It returns an empty `program` with one `parser/runtime-error` issue.
 
+## Editor queries
+
+The package exports `queries/{highlights,brackets,indents,outline,textobjects}.scm` for the `bird` grammar. Resolve a query as a text file in Node.js.
+
+```js
+import { readFile } from "node:fs/promises";
+
+const url = import.meta.resolve("@birdcc/parser/queries/highlights.scm");
+const highlights = await readFile(new URL(url), "utf8");
+```
+
+Tree-sitter selects BIRD for `.bird`, `.bird2`, `.bird3`, `.bird6`, `bird.conf`, `bird2.conf`, and `bird3.conf`. For another filename, select the `source.bird` scope explicitly. This association applies to Tree-sitter clients. The language server has its own file detection settings.
+
+The queries use syntax nodes and fields from this GPL-3.0-only parser. The [TextMate grammar](https://github.com/bird-chinese-community/BIRD-tm-language-grammar) maintains its own MPL-2.0 rules. The table maps the main scope families to editor captures.
+
+| TextMate scope family                                            | Tree-sitter captures                                                      |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `comment.*`, `string.quoted.*`                                   | `@comment`, `@string`                                                     |
+| `constant.numeric.*`                                             | `@number` for numbers, addresses, ranges and prefixes                     |
+| `constant.language.*`                                            | `@boolean`, `@constant.builtin`, `@constant`                              |
+| `entity.name.type.protocol`, `storage.type`                      | `@type` for protocols, variants, channels, tables and parameter types     |
+| `entity.name.function.protocol`, `entity.name.function.template` | `@label` for declarations and template references                         |
+| `entity.name.function.*`, `support.function.builtin`             | `@function` for filters, definitions and calls                            |
+| `keyword.control.*`, `keyword.operator.*`, `punctuation.*`       | `@keyword`, `@operator`, `@punctuation.bracket`, `@punctuation.delimiter` |
+| `variable.other.*`, `support.variable.*`                         | `@variable`, `@variable.parameter`, `@variable.special`, `@property`      |
+
+The outline includes anonymous protocols by type. Function and filter bodies use the function text object. Protocols and templates use the class text object.
+
+Some protocol phrases still parse as `phrase_clause` or `generic_clause`. Their identifiers can keep the default variable style. A `raw_token` can contain a complete expression, so the query only highlights standalone operators there. BGP path masks, VPN route distinguishers, byte strings, top-level FlowSpec blocks and CLI commands still lack dedicated captures. [BIRD-tm-language-grammar issue 25](https://github.com/bird-chinese-community/BIRD-tm-language-grammar/issues/25) tracks Zed packaging and remaining coverage.
+
+After generating the grammar, run `pnpm --filter @birdcc/parser exec tree-sitter test` for native highlight assertions and `pnpm --filter @birdcc/parser test` for the queries against the packaged WASM.
+
+### Preview in Zed
+
+From a Git checkout of BIRD-LSP, run `pnpm --filter @birdcc/parser preview:zed`. The command prints the path of a new Zed user data directory under `.tmp/` at the repository root. On Linux, open a configuration in that profile with `zed --user-data-dir "<printed path>" path/to/bird.conf`.
+
+The preview copies the checked-in WASM and queries into the profile. Run the command again after changing either file set. Close that Zed window before removing its preview directory. The preview provides editor queries and comment toggling. Language server features and extension registry installation are separate work in [issue 25](https://github.com/bird-chinese-community/BIRD-tm-language-grammar/issues/25).
+
 ## Grammar and WASM
 
 The grammar source is [`grammar.js`](https://github.com/bird-chinese-community/BIRD-LSP/blob/main/packages/@birdcc/parser/grammar.js) (Tree-sitter language name `bird`). The compiled grammar, `src/tree-sitter-birdcc.wasm`, is committed to the repository. `pnpm build` compiles the TypeScript and copies this file to `dist/`; it does not regenerate the grammar. Changes that do not touch `grammar.js` need neither the Tree-sitter CLI nor Emscripten.

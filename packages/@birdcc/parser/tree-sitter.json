@@ -5,20 +5,21 @@
       "camelcase": "BIRD",
       "scope": "source.bird",
       "path": ".",
+      "highlights": "queries/highlights.scm",
       "file-types": [
-        "bird",
-        "bird.conf",
-        "conf",
         "bird",
         "bird2",
         "bird3",
-        "bird6"
+        "bird6",
+        "bird.conf",
+        "bird2.conf",
+        "bird3.conf"
       ]
     }
   ],
   "metadata": {
     "version": "0.0.1-alpha.0",
-    "license": "GPL-3.0",
+    "license": "GPL-3.0-only",
     "description": "BIRD configuration grammar for Tree-sitter",
     "authors": [
       {

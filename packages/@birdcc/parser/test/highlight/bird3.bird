@@ -1,0 +1,35 @@
+# BIRD 3.3.1
+router id 192.0.2.3;
+thread group routers { default yes; threads 2; }
+#            ^ label
+#                              ^ boolean
+ipv6 table upstream;
+# <- type
+
+protocol device {}
+
+protocol bgp uplink {
+    thread group routers;
+#   ^ keyword
+#          ^ keyword
+#                ^ label
+    local 2001:db8::1 as 64512;
+#         ^ number
+    neighbor 2001:db8::2 as 64513;
+    ipv6 {
+        table upstream;
+        import keep filtered yes;
+#                            ^ boolean
+        import limit 500 action warn;
+        import filter {
+            if net ~ [ 2001:db8:42::/48+ ] then accept;
+#              ^ variable.special
+#                      ^ number
+            reject;
+        };
+        export where source = RTS_STATIC;
+#              ^ keyword
+#                    ^ variable.special
+#                             ^ constant
+    };
+}
