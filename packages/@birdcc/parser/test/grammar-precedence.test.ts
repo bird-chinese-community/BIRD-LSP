@@ -45,17 +45,15 @@ const parseCondition = async (
     throw new Error("Parser returned no tree");
   }
 
-  expect(tree.rootNode.hasError).toBe(false);
-
-  const [whereClause] = tree.rootNode.descendantsOfType("where_clause");
-  const outermost = whereClause
-    ?.childForFieldName("where_expression")
-    ?.descendantsOfType("binary_expression")[0];
-  if (!outermost) {
-    throw new Error(`No binary expression in: ${condition}`);
+  try {
+    expect(tree.rootNode.hasError).toBe(false);
+    const [whereClause] = tree.rootNode.descendantsOfType("where_clause");
+    const expression = whereClause?.childForFieldName("where_expression");
+    if (!expression) throw new Error(`No where expression in: ${condition}`);
+    return shapeOf(expression);
+  } finally {
+    tree.delete();
   }
-
-  return shapeOf(outermost);
 };
 
 describe("@birdcc/parser operator precedence", () => {
@@ -95,11 +93,65 @@ describe("@birdcc/parser operator precedence", () => {
         "example/24",
         "2001:db8::zz/64",
       ]);
-      expect(nodes("/")).toEqual(["/"]);
+      expect(nodes("phrase_operator")).toEqual([
+        "~",
+        "!=",
+        "&&",
+        ">",
+        "=",
+        "/",
+        ">",
+      ]);
     } finally {
       tree.delete();
     }
   });
+
+  it("groups logical operators left to right as in conf/confbase.Y", async () => {
+    expect(await parseCondition("!!a || b && c")).toEqual({
+      operator: "&&",
+      left: { operator: "||", left: "!!a", right: "b" },
+      right: "c",
+    });
+  });
+
+  it("binds bitwise operations between arithmetic and comparison", async () => {
+    expect(await parseCondition("a = b & c + 1")).toEqual({
+      operator: "=",
+      left: "a",
+      right: {
+        operator: "&",
+        left: "b",
+        right: { operator: "+", left: "c", right: "1" },
+      },
+    });
+  });
+
+  it.each([
+    ["bgp_path", "!~", "[= * [] 1..3 [4, 6] (7 + 1) ? * =]"],
+    ["bgp_path", "~", "[= 1 2+ 3 =]"],
+    ["bgp_path", "!~", "[= 1 .. 3 [5, 7] * =]"],
+    ["(1, 2)", "~", "-empty-.add((1, 2)).add((3, 4))"],
+    ["(--empty--).add((rt, 64512, 42))", "=", "bgp_ext_community"],
+    ["---empty---.add((1, 2, 3))", "=", "bgp_large_community"],
+    ["+ empty +.prepend(1).len", "=", "1"],
+    ["hex:01:02.append(hex:03)", "=", "hex:010203"],
+    ["hex:", "++", "hex:ff"],
+    ["format(0:1:2)", "=", '"1:2"'],
+    ["192.0.2.42.mask(24)", "=", "192.0.2.0"],
+    ["(unknown 2, 10, 1)", "=", "(rt, 10, 1)"],
+    ["(64512, 1)", "~", "[(64512, 1..4), (64513, *), (*, (2 + 1))]"],
+    ["5", "!~", "[1, minimum..(2 * minimum)]"],
+  ])(
+    "parses %s %s %s in a channel condition",
+    async (left, operator, right) => {
+      expect(await parseCondition([left, operator, right].join(" "))).toEqual({
+        operator,
+        left,
+        right,
+      });
+    },
+  );
 
   it("binds arithmetic tighter than comparison", async () => {
     expect(await parseCondition("a + 1 > b * 2")).toEqual({
@@ -125,7 +177,7 @@ describe("@birdcc/parser operator precedence", () => {
     });
   });
 
-  it("keeps comparisons below logical operators", async () => {
+  it("binds comparisons tighter than logical operators", async () => {
     expect(await parseCondition("a + 1 = b && c < d")).toEqual({
       operator: "&&",
       left: {

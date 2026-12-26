@@ -69,6 +69,26 @@ describe("BIRD editor queries", () => {
       ],
     ],
     [
+      "filters",
+      [
+        "number:192.0.2.1:42",
+        "number:02:00:00:00:00:01",
+        "string:00:11:22:33:44:55:66:77:88:99",
+        "string:hex:01:02",
+        "constant.builtin:--empty--",
+        "property:add",
+        "operator:++",
+        "operator:!~",
+        "operator:?",
+        "number:64515..64520",
+        "function:'edge-pair'",
+        "property:mask",
+        "number:192.0.2.42",
+        "type:flow6",
+        "type:pair",
+      ],
+    ],
+    [
       "direct",
       [
         "keyword:host",
@@ -87,6 +107,37 @@ describe("BIRD editor queries", () => {
       expect(tokens).toEqual(expect.arrayContaining([...expected]));
     },
   );
+
+  it("pairs a path mask with its nested ASN set", async () => {
+    const input = "filter f { if bgp_path !~ [= * [1, 2] ? * =] then reject; }";
+    const brackets = await matches("brackets", input);
+    expect(
+      brackets.map((pair) => pair.map(({ text }) => text).join("")).sort(),
+    ).toEqual(["[]", "[]", "{}"]);
+  });
+
+  it("keeps adjacent filter operators and operands separate", async () => {
+    const tokens = (
+      await matches(
+        "highlights",
+        "filter f { if bgp_path.len/2>8&&source!=RTS_STATIC then reject; }",
+      )
+    ).flat();
+    expect(
+      tokens.filter(({ name }) => name === "operator").map(({ text }) => text),
+    ).toEqual([".", "/", ">", "&&", "!="]);
+    expect(tokens).toContainEqual({ name: "constant", text: "RTS_STATIC" });
+  });
+
+  it("captures enum attribute types and their names", async () => {
+    const tokens = (
+      await matches("highlights", "attribute enum net_type set families;")
+    ).flat();
+    for (const text of ["enum", "net_type", "set"]) {
+      expect(tokens).toContainEqual({ name: "type", text });
+    }
+    expect(tokens).toContainEqual({ name: "property", text: "families" });
+  });
 
   it("distinguishes user names from protocol directives and members", async () => {
     const result = await matches(

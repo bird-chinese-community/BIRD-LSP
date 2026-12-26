@@ -1,9 +1,19 @@
 const commaSep1 = (rule) => seq(rule, repeat(seq(",", rule)));
 
+// conf/confbase.Y lists operators from lowest to highest precedence.
+// Both versions group AND and OR at one level. BIRD 3 adds bitwise operators.
+const binaryLevels = [
+  ["||", "&&"],
+  ["~", "!~", "=", "!=", "<", ">", "<=", ">="],
+  ["&", "|"],
+  ["+", "-", "++"],
+  ["*", "/"],
+];
+
 // Start with a dotted address or a colon so a member like bgp_path.len
 // and the division that follows it remain separate tokens in expressions.
 const prefixStart = /([0-9]+\.[0-9.]+|[0-9A-Fa-f]*:[0-9A-Fa-f:.]+)\//;
-const prefixPart = /[^{}\s"';#,()\x5b\x5d]+/;
+const tokenPart = /[^{}\s"';#,()\x5b\x5d]+/;
 
 export default grammar({
   name: "bird",
@@ -11,6 +21,7 @@ export default grammar({
   extras: ($) => [/\s/, $.comment],
 
   word: ($) => $.identifier,
+  inline: ($) => [$._symbol],
 
   conflicts: ($) => [[$.comma_block, $.phrase_clause]],
 
@@ -52,9 +63,42 @@ export default grammar({
 
     identifier: () => /[A-Za-z_][A-Za-z0-9_-]*/,
     number: () => /[0-9][0-9A-Za-z_]*/,
+    _symbol: ($) =>
+      choice(
+        $.identifier,
+        alias(token(prec(1, /'[A-Za-z0-9_.:-]+'/)), $.identifier),
+      ),
     ipv4_literal: () => token(/[0-9]{1,3}(\.[0-9]{1,3}){3}/),
-    ipv6_literal: () => token(prec(2, /[0-9A-Fa-f]*:[0-9A-Fa-f:]+/)),
+    // Share lexical precedence so the longest match wins, as in conf/cf-lex.l.
+    route_distinguisher: () =>
+      token(prec(2, /([02]:)?[0-9]+:[0-9]+|[0-9]+(\.[0-9]+){3}:[0-9]+/)),
+    mac_literal: () => token(prec(2, /[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}/)),
+    bytestring_literal: () =>
+      token(
+        prec(
+          2,
+          choice(
+            /hex:(([0-9a-fA-F]{2})*|[0-9a-fA-F]{2}(:[0-9a-fA-F]{2})*)/,
+            /[0-9a-fA-F]{20}([0-9a-fA-F]{2})*|[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){8}(:[0-9a-fA-F]{2})+/,
+          ),
+        ),
+      ),
+    ipv6_literal: () =>
+      token(
+        prec(
+          2,
+          /([0-9A-Fa-f]*::|([0-9A-Fa-f]*:){3})[0-9A-Fa-f:]*((\.[0-9]+){3})?/,
+        ),
+      ),
     ip_literal: ($) => choice($.ipv4_literal, $.ipv6_literal),
+    _network_literal: ($) =>
+      choice(
+        $.route_distinguisher,
+        $.mac_literal,
+        $.bytestring_literal,
+        $.ip_literal,
+        $.prefix_literal,
+      ),
     prefix_literal: () =>
       token(
         prec(
@@ -63,28 +107,21 @@ export default grammar({
         ),
       ),
     // Keep invalid addresses in sets and definitions intact for the linter.
-    prefix_candidate: () => token(prec(1, seq(prefixPart, "/", prefixPart))),
+    prefix_candidate: () => token(prec(1, seq(tokenPart, "/", tokenPart))),
     range_literal: () => token(prec(2, /[0-9A-Za-z_.:-]+\.\.[0-9A-Za-z_.:-]+/)),
-    tuple_literal: ($) =>
-      seq(
-        "(",
-        repeat1(
-          choice(
-            $.identifier,
-            $.string,
-            $.number,
-            $.ip_literal,
-            $.prefix_literal,
-            $.range_literal,
-            $.raw_token,
-            ",",
-          ),
+    empty_literal: () =>
+      token(
+        choice(
+          /\+\s*empty\s*\+/,
+          /-\s*empty\s*-/,
+          /-\s*-\s*empty\s*-\s*-/,
+          /-\s*-\s*-\s*empty\s*-\s*-\s*-/,
         ),
-        ")",
       ),
 
-    // Generic fallback token used to keep recovery resilient in partial grammar coverage.
-    raw_token: () => token(prec(-1, /[^{}\s"';#]+/)),
+    // Recover one word or character at a time without consuming closing delimiters.
+    raw_token: () =>
+      token(prec(-1, /[A-Za-z_][A-Za-z0-9_-]*|[^{}\s"';#,()\x5b\x5d]/)),
 
     // Top-level declarations
     include_declaration: ($) =>
@@ -94,7 +131,7 @@ export default grammar({
       choice(
         seq(
           "define",
-          field("name", $.identifier),
+          field("name", $._symbol),
           optional(
             seq(
               "=",
@@ -102,10 +139,12 @@ export default grammar({
                 choice(
                   $.string,
                   $.number,
-                  $.ip_literal,
-                  $.prefix_literal,
+                  $._network_literal,
+                  $.empty_literal,
                   $.prefix_candidate,
                   $.set_literal,
+                  alias($._group, $.expression_atom),
+                  $.flow_literal,
                   $.identifier,
                   $.raw_token,
                   $.block,
@@ -147,7 +186,7 @@ export default grammar({
         ";",
       ),
 
-    attribute_type: ($) => seq($.identifier, optional("set")),
+    attribute_type: ($) => seq(optional("enum"), $.identifier, optional("set")),
 
     table_declaration: ($) =>
       choice(
@@ -344,7 +383,8 @@ export default grammar({
           2,
           seq(
             "filter",
-            field("name", $.identifier),
+            field("name", $._symbol),
+            repeat($.local_declaration),
             field("body", $.block),
             optional(";"),
           ),
@@ -367,9 +407,10 @@ export default grammar({
           2,
           seq(
             "function",
-            field("name", $.identifier),
+            field("name", $._symbol),
             optional($.parameter_list),
             optional($.return_annotation),
+            repeat($.local_declaration),
             field("body", $.block),
             optional(";"),
           ),
@@ -408,7 +449,10 @@ export default grammar({
       ),
 
     return_annotation: ($) =>
-      seq("->", repeat1(choice($.identifier, $.raw_token))),
+      seq("->", optional("enum"), $.identifier, optional("set")),
+
+    local_declaration: ($) =>
+      seq(field("type", $.attribute_type), field("name", $._symbol), ";"),
 
     top_level_statement: ($) =>
       prec(
@@ -707,8 +751,10 @@ export default grammar({
         choice(
           $.string,
           $.number,
-          $.ip_literal,
-          $.prefix_literal,
+          $._network_literal,
+          $.set_literal,
+          alias($._group, $.expression_atom),
+          ",",
           $.identifier,
           $.raw_token,
           $.block,
@@ -716,7 +762,9 @@ export default grammar({
       ),
 
     phrase_clause: ($) =>
-      repeat1(choice($._statement_atom, ",", "(", ")", "+", "-", "*", "/")),
+      repeat1(choice($._statement_atom, ",", ":", "..", $.phrase_operator)),
+
+    phrase_operator: () => token(choice("!", ...binaryLevels.flat())),
 
     if_statement: ($) =>
       prec.right(
@@ -739,7 +787,12 @@ export default grammar({
         $.expression_statement,
       ),
 
-    accept_statement: () => seq("accept", ";"),
+    accept_statement: ($) =>
+      seq(
+        "accept",
+        optional(field("message", commaSep1($.simple_expression))),
+        ";",
+      ),
 
     accept_option_statement: ($) =>
       choice(
@@ -759,7 +812,12 @@ export default grammar({
         ),
       ),
 
-    reject_statement: () => seq("reject", ";"),
+    reject_statement: ($) =>
+      seq(
+        "reject",
+        optional(field("message", commaSep1($.simple_expression))),
+        ";",
+      ),
 
     return_statement: ($) =>
       seq("return", optional(field("value", $.phrase_clause)), ";"),
@@ -785,16 +843,17 @@ export default grammar({
 
     _statement_atom: ($) =>
       choice(
+        alias($._group, $.expression_atom),
         $.string,
         $.number,
-        $.ip_literal,
-        $.prefix_literal,
-        alias(token(prec(1, seq(prefixStart, prefixPart))), $.prefix_candidate),
+        $._network_literal,
+        $.empty_literal,
+        alias(token(prec(1, seq(prefixStart, tokenPart))), $.prefix_candidate),
         $.function_call,
         $.member_expression,
         $.set_literal,
         "filter",
-        $.identifier,
+        $._symbol,
         $.raw_token,
       ),
 
@@ -803,71 +862,69 @@ export default grammar({
 
     binary_expression: ($) =>
       choice(
-        prec.left(
-          1,
-          seq(
-            field("left", $.simple_expression),
-            field("operator", "||"),
-            field("right", $.simple_expression),
-          ),
-        ),
-        prec.left(
-          2,
-          seq(
-            field("left", $.simple_expression),
-            field("operator", "&&"),
-            field("right", $.simple_expression),
-          ),
-        ),
-        // Mirrors BIRD conf/confbase.Y: comparisons < additive < multiplicative.
-        prec.left(
-          3,
-          seq(
-            field("left", $.simple_expression),
-            field(
-              "operator",
-              choice("~", "=", "!=", "<", ">", "<=", ">=", "&", "|"),
+        ...binaryLevels.map((operators, level) =>
+          prec.left(
+            level + 1,
+            seq(
+              field("left", $.simple_expression),
+              field("operator", choice(...operators)),
+              field("right", $.simple_expression),
             ),
-            field("right", $.simple_expression),
-          ),
-        ),
-        prec.left(
-          4,
-          seq(
-            field("left", $.simple_expression),
-            field("operator", choice("+", "-")),
-            field("right", $.simple_expression),
-          ),
-        ),
-        prec.left(
-          5,
-          seq(
-            field("left", $.simple_expression),
-            field("operator", choice("*", "/")),
-            field("right", $.simple_expression),
           ),
         ),
       ),
 
     unary_expression: ($) =>
-      prec(2, seq(choice("!", "-"), field("value", $.expression_atom))),
+      prec(6, seq(choice("!", "-"), field("value", $.simple_expression))),
 
     expression_atom: ($) =>
       choice(
+        $.flow_literal,
         $.function_call,
         $.member_expression,
         $.set_literal,
         $.literal_expression,
-        $.identifier,
-        $.raw_token,
-        seq("(", $.simple_expression, ")"),
+        $._symbol,
+        $._group,
+      ),
+
+    _group: ($) =>
+      seq(
+        "(",
+        choice(
+          $.simple_expression,
+          seq(
+            $._tuple_item,
+            ",",
+            $._tuple_item,
+            optional(seq(",", $._tuple_item)),
+          ),
+          seq(
+            "unknown",
+            $.number,
+            ",",
+            $.simple_expression,
+            ",",
+            $.simple_expression,
+          ),
+        ),
+        ")",
+      ),
+
+    _tuple_item: ($) =>
+      choice(
+        "*",
+        seq($.simple_expression, optional(seq("..", $.simple_expression))),
       ),
 
     function_call: ($) =>
       prec(
         1,
         seq(
-          field("name", choice($.identifier, "filter", "defined")),
+          field(
+            "name",
+            choice($._symbol, $.member_expression, "filter", "defined"),
+          ),
           "(",
           optional(commaSep1($.simple_expression)),
           ")",
@@ -875,34 +932,68 @@ export default grammar({
       ),
 
     member_expression: ($) =>
+      prec(
+        7,
+        seq(
+          field(
+            "object",
+            choice(
+              $.identifier,
+              $.function_call,
+              $._network_literal,
+              $.string,
+              $.empty_literal,
+              alias($._group, $.expression_atom),
+            ),
+          ),
+          repeat1(seq(".", field("member", $.identifier))),
+        ),
+      ),
+
+    flow_literal: ($) =>
+      seq(field("family", choice("flow4", "flow6")), field("body", $.block)),
+
+    path_mask: ($) =>
       seq(
-        field("object", $.identifier),
-        repeat1(seq(".", field("member", $.identifier))),
+        "=",
+        repeat(
+          choice(
+            seq($.number, optional(seq("..", $.number))),
+            $.range_literal,
+            $._symbol,
+            $.set_literal,
+            "*",
+            "?",
+            "+",
+            alias($._group, $.expression_atom),
+          ),
+        ),
+        "=",
       ),
 
     set_literal: ($) =>
       seq(
         "[",
-        repeat(
-          choice(
-            $.string,
-            $.range_literal,
-            $.number,
-            $.ip_literal,
-            $.prefix_literal,
-            $.prefix_candidate,
-            $.identifier,
-            $.raw_token,
-            ",",
-            "..",
-            "+",
-            "-",
-            "{",
-            "}",
-            "*",
-            "=",
-            "(",
-            ")",
+        choice(
+          $.path_mask,
+          repeat(
+            choice(
+              $.string,
+              $.range_literal,
+              $.number,
+              $._network_literal,
+              $.prefix_candidate,
+              $.identifier,
+              $.raw_token,
+              ",",
+              "..",
+              "+",
+              "-",
+              "{",
+              "}",
+              "*",
+              alias($._group, $.expression_atom),
+            ),
           ),
         ),
         "]",
@@ -912,8 +1003,8 @@ export default grammar({
       choice(
         $.string,
         $.number,
-        $.ip_literal,
-        $.prefix_literal,
+        $._network_literal,
+        $.empty_literal,
         $.bool_literal,
       ),
 

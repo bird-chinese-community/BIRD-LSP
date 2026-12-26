@@ -83,7 +83,17 @@ syntax/unbalanced-brace 1:20 Missing '}' to close block
 
 Every node carries `line`, `column`, `endLine`, and `endColumn` (1-based). Named nodes also carry ranges for their parts, such as `nameRange` and `fromTemplateRange`.
 
-Protocol declarations expose `protocolType`, `name`, `fromTemplate`, and `statements`. The parser produces typed statements for these protocol types: `aggregator`, `babel`, `bfd`, `bgp`, `bmp`, `bridge`, `device`, `direct`, `evpn`, `kernel`, `l3vpn`, `mrt`, `ospf` (including `ospf v2` and `ospf v3`), `perf`, `pipe`, `radv`, `rip` (including `rip ng`), `rpki`, and `static`. Channel blocks produce `channel` statements with typed entries. Their `channelType` is `ipv4`, `ipv6`, `ipv4-mpls`, `ipv6-mpls`, `vpn4`, `vpn6`, `vpn4-mpls`, `vpn6-mpls`, `roa4`, `roa6`, `ipv6-sadr`, `flow4`, `flow6`, `mpls`, or `unknown` for other channel types such as `ipv4 multicast`. Space-separated forms such as `ipv6 sadr` map to the hyphenated names. A statement the parser does not model has kind `"other"` and keeps its source text.
+Protocol declarations expose `protocolType`, `name`, `fromTemplate`, and `statements`. The parser produces typed statements for `aggregator`, `babel`, `bfd`, `bgp`, `bmp`, `bridge`, `device`, `direct`, `evpn`, `kernel`, `l3vpn`, `mrt`, `ospf` (including `ospf v2` and `ospf v3`), `perf`, `pipe`, `radv`, `rip` (including `rip ng`), `rpki`, and `static`. A statement the parser does not model has kind `"other"` and keeps its source text.
+
+Channel blocks produce `channel` statements with typed entries for tables, import and export policies, and protocol options. The `channelType` field uses hyphens between keywords, so `vpn6 multicast` becomes `vpn6-multicast`.
+
+| Channel family      | Values of `channelType`                                                |
+| ------------------- | ---------------------------------------------------------------------- |
+| IP and VPN          | `ipv4`, `ipv6`, `vpn4`, `vpn6`, `ipv6-sadr`                            |
+| Multicast           | `ipv4-multicast`, `ipv6-multicast`, `vpn4-multicast`, `vpn6-multicast` |
+| MPLS                | `mpls`, `ipv4-mpls`, `ipv6-mpls`, `vpn4-mpls`, `vpn6-mpls`             |
+| Other families      | `roa4`, `roa6`, `aspa`, `flow4`, `flow6`, `eth`, `evpn`, `neighbors`   |
+| Unrecognized family | `unknown`                                                              |
 
 Filter and function declarations expose `statements` (`if`, `accept`, `reject`, `return`, `case`, `print`, `unset`, `assignment`, `expression`, `other`), plus the IP and prefix `literals`, `~` `matches`, and function `calls` found in the body. Function declarations add `returnStatements`.
 
@@ -127,7 +137,9 @@ The queries use syntax nodes and fields from this GPL-3.0-only parser. The [Text
 
 The outline includes anonymous protocols by type. Function and filter bodies use the function text object. Protocols and templates use the class text object.
 
-Some protocol phrases still parse as `phrase_clause` or `generic_clause`. Their identifiers can keep the default variable style. A `raw_token` can contain a complete expression, so the query only highlights standalone operators there. BGP path masks, VPN route distinguishers, byte strings, top-level FlowSpec blocks and CLI commands still lack dedicated captures. [BIRD-tm-language-grammar issue 25](https://github.com/bird-chinese-community/BIRD-tm-language-grammar/issues/25) tracks Zed packaging and remaining coverage.
+In filters, the queries highlight route distinguishers and MAC addresses as numbers, byte strings as strings, and empty paths and community lists as built-in constants. BGP path masks expose their operators, ranges and nested ASN sets. FlowSpec expressions expose their address family.
+
+Some protocol phrases still parse as `phrase_clause` or `generic_clause` and keep the default variable style. The queries only highlight standalone operators in recovery tokens. Top-level FlowSpec directives and CLI commands still lack dedicated captures. [BIRD-tm-language-grammar issue 25](https://github.com/bird-chinese-community/BIRD-tm-language-grammar/issues/25) tracks Zed packaging and remaining coverage.
 
 After generating the grammar, run `pnpm --filter @birdcc/parser exec tree-sitter test` for native highlight assertions and `pnpm --filter @birdcc/parser test` for the queries against the packaged WASM.
 
@@ -182,7 +194,7 @@ Use `--remote-dir <path>` to choose the remote working directory, and `--help` t
 
 The package also exports the types of all 14 declarations and of a subset of the protocol statements, channel entries, and filter statements, for example `ProtocolStatement`, `ChannelStatement`, `NeighborStatement`, and `FilterBodyStatement`. See [`src/index.ts`](https://github.com/bird-chinese-community/BIRD-LSP/blob/main/packages/@birdcc/parser/src/index.ts) for the full list.
 
-`findNetworkLiteralAt(input, { line, character })` accepts a zero-based LSP position and returns the IP or number token at that position as `{ kind: "ip" | "number", value, range }`, or `null`. It parses once with Tree-sitter and excludes comments and strings. `range` uses the same one-based coordinates as declarations.
+`findNetworkLiteralAt(input, { line, character })` accepts a zero-based LSP position and returns the IP or number token at that position as `{ kind: "ip" | "number", value, range }`, or `null`. It excludes comments, strings, byte strings, MAC addresses and route distinguishers. For example, the IPv4 component of `192.0.2.1:42` belongs to a route distinguisher. `range` uses the same one-based coordinates as declarations.
 
 ## See also
 
