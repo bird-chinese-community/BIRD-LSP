@@ -1,3 +1,9 @@
+## @birdcc/intel@1.1.1
+
+### Refresh ASN intelligence data
+
+Update the bundled ASN database from its configured public sources.
+
 ## @birdcc/intel@1.1.0
 
 ### Add optional DN42 IP and ASN intelligence
