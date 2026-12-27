@@ -148,7 +148,9 @@ export const registerBirdCommands = (
     try {
       await updateLanguageServerEnabled(false);
       void window.showInformationMessage(
-        "BIRD2 language server disabled. Fallback validation remains available.",
+        context.getConfiguration().validationEnabled
+          ? "BIRD2 language server disabled. Saved files can still be validated."
+          : "BIRD2 language server disabled.",
       );
     } catch (error) {
       context.outputChannel.appendLine(
@@ -170,7 +172,6 @@ export const registerBirdCommands = (
 
     try {
       await context.validateActiveDocument();
-      void window.showInformationMessage("BIRD2 validation command finished.");
     } catch (error) {
       context.outputChannel.appendLine(
         `[bird2-lsp] validate command failed: ${toSanitizedErrorDetails(error)}`,

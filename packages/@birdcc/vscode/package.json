@@ -68,6 +68,7 @@
   },
   "activationEvents": [
     "onLanguage:bird2",
+    "onCommand:bird2-lsp.showStatus",
     "onCommand:bird2-lsp.restartLanguageServer",
     "onCommand:bird2-lsp.enableLanguageServer",
     "onCommand:bird2-lsp.disableLanguageServer",
@@ -122,74 +123,93 @@
     ],
     "commands": [
       {
+        "command": "bird2-lsp.showStatus",
+        "title": "Show Status and Actions",
+        "category": "BIRD2"
+      },
+      {
         "command": "bird2-lsp.restartLanguageServer",
-        "title": "BIRD2: Restart Language Server",
+        "title": "Restart Language Server",
         "category": "BIRD2"
       },
       {
         "command": "bird2-lsp.enableLanguageServer",
-        "title": "BIRD2: Enable Language Server",
+        "title": "Enable Language Server",
         "category": "BIRD2"
       },
       {
         "command": "bird2-lsp.disableLanguageServer",
-        "title": "BIRD2: Disable Language Server",
+        "title": "Disable Language Server",
         "category": "BIRD2"
       },
       {
         "command": "bird2-lsp.validateActiveDocument",
-        "title": "BIRD2: Validate Active Document",
+        "title": "Validate Active Document",
         "category": "BIRD2"
       },
       {
         "command": "bird2-lsp.formatActiveDocument",
-        "title": "BIRD2: Format Active Document",
+        "title": "Format Active Document",
         "category": "BIRD2"
       },
       {
         "command": "bird2-lsp.openSettings",
-        "title": "BIRD2: Open Extension Settings",
+        "title": "Open Extension Settings",
         "category": "BIRD2"
       },
       {
         "command": "bird2-lsp.showOutputChannel",
-        "title": "BIRD2: Show Output Channel",
+        "title": "Show Output Channel",
         "category": "BIRD2"
       },
       {
         "command": "bird2-lsp.showDocumentation",
-        "title": "BIRD2: Open Documentation",
+        "title": "Open Documentation",
         "category": "BIRD2"
       },
       {
         "command": "bird2-lsp.reloadConfiguration",
-        "title": "BIRD2: Reload Configuration",
+        "title": "Reload Configuration",
         "category": "BIRD2"
       }
     ],
     "menus": {
       "editor/context": [
         {
-          "when": "!inOutput && resourceLangId == 'bird2'",
+          "when": "!inOutput && resourceLangId == bird2 && isWorkspaceTrusted && resourceScheme == file && config.bird2-lsp.validation.enabled",
           "command": "bird2-lsp.validateActiveDocument",
           "group": "1_bird2@1"
         },
         {
-          "when": "!inOutput && resourceLangId == 'bird2'",
+          "when": "!inOutput && resourceLangId == bird2 && isWorkspaceTrusted",
           "command": "bird2-lsp.formatActiveDocument",
           "group": "1_bird2@2"
         }
       ],
       "commandPalette": [
         {
-          "when": "resourceLangId != 'bird2'",
-          "command": "bird2-lsp.validateActiveDocument",
-          "visible": false
+          "command": "bird2-lsp.showStatus",
+          "when": "!inOutput && resourceLangId == bird2"
         },
         {
-          "when": "resourceLangId != 'bird2'",
+          "command": "bird2-lsp.validateActiveDocument",
+          "when": "!inOutput && resourceLangId == bird2 && isWorkspaceTrusted && resourceScheme == file && config.bird2-lsp.validation.enabled"
+        },
+        {
           "command": "bird2-lsp.formatActiveDocument",
-          "visible": false
+          "when": "!inOutput && resourceLangId == bird2 && isWorkspaceTrusted"
+        },
+        {
+          "command": "bird2-lsp.restartLanguageServer",
+          "when": "isWorkspaceTrusted && config.bird2-lsp.enabled"
+        },
+        {
+          "command": "bird2-lsp.enableLanguageServer",
+          "when": "isWorkspaceTrusted && !config.bird2-lsp.enabled"
+        },
+        {
+          "command": "bird2-lsp.disableLanguageServer",
+          "when": "isWorkspaceTrusted && config.bird2-lsp.enabled"
         }
       ]
     },

@@ -257,6 +257,8 @@ export const activate = async (context: ExtensionContext): Promise<void> => {
     workspace.onDidOpenTextDocument((document) => {
       if (document.languageId === "bird2")
         configurationManager.refreshFromWorkspace("workspace-change");
+      // VS Code reopens the same document after a language mode change.
+      if (document === window.activeTextEditor?.document) refreshStatus();
     }),
     workspace.onDidCloseTextDocument((document) => {
       if (document.languageId === "bird2")

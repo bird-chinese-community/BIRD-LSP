@@ -1,4 +1,4 @@
-import { Uri, env, window } from "vscode";
+import { Uri, commands, env, window } from "vscode";
 
 const FAQ_BASE_URL =
   "https://github.com/bird-chinese-community/BIRD-LSP/blob/main/docs/faq.md";
@@ -6,6 +6,7 @@ const ISSUE_CHOOSE_URL =
   "https://github.com/bird-chinese-community/BIRD-LSP/issues/new/choose";
 
 const OPEN_FAQ_ACTION = "Open FAQ";
+const OPEN_SETTINGS_ACTION = "Open Settings";
 const REPORT_ISSUE_ACTION = "Report Issue";
 
 const FAQ_ANCHOR_BY_ID = {
@@ -42,6 +43,7 @@ const resolveIssueUrl = (faqId?: FaqId): string => {
 
 export interface GuidedErrorOptions {
   readonly message: string;
+  readonly setting?: string;
   readonly faqId?: FaqId;
   readonly dedupeKey?: string;
   readonly dedupeCache?: Set<string>;
@@ -49,6 +51,7 @@ export interface GuidedErrorOptions {
 
 export const showGuidedErrorMessage = async ({
   message,
+  setting,
   faqId,
   dedupeKey,
   dedupeCache,
@@ -60,11 +63,18 @@ export const showGuidedErrorMessage = async ({
     dedupeCache.add(dedupeKey);
   }
 
-  const selection = await window.showErrorMessage(
-    message,
-    OPEN_FAQ_ACTION,
-    REPORT_ISSUE_ACTION,
-  );
+  const actions = setting
+    ? [OPEN_SETTINGS_ACTION, OPEN_FAQ_ACTION]
+    : [OPEN_FAQ_ACTION, REPORT_ISSUE_ACTION];
+  const selection = await window.showErrorMessage(message, ...actions);
+
+  if (setting && selection === OPEN_SETTINGS_ACTION) {
+    await commands.executeCommand(
+      "workbench.action.openSettings",
+      `@id:${setting}`,
+    );
+    return;
+  }
 
   if (selection === OPEN_FAQ_ACTION) {
     await env.openExternal(Uri.parse(resolveFaqUrl(faqId)));

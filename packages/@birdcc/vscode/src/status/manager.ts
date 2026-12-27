@@ -1,127 +1,90 @@
 import {
+  commands,
   StatusBarAlignment,
   ThemeColor,
   window,
   type Disposable,
+  type TextDocument,
 } from "vscode";
 
-import type { ClientLifecycleState } from "../client/index.js";
 import { BIRD_COMMAND_IDS } from "../commands/index.js";
-import { EXTENSION_NAME } from "../constants.js";
-import type { ExtensionConfiguration } from "../types.js";
+import { EXTENSION_NAME, LANGUAGE_ID } from "../constants.js";
+import { describeBirdStatus, type BirdStatusSnapshot } from "./presentation.js";
 
-export interface BirdStatusSnapshot {
-  readonly isWorkspaceTrusted: boolean;
-  readonly lifecycleState: ClientLifecycleState;
-  readonly configuration: ExtensionConfiguration;
-}
+export type { BirdStatusSnapshot } from "./presentation.js";
 
 export interface BirdStatusBarManager extends Disposable {
   render: (snapshot: BirdStatusSnapshot) => void;
 }
 
-const createFallbackTooltip = (): string =>
-  [
-    "BIRD2 fallback mode is active (bird -p validation).",
-    "Click to validate the active document.",
-  ].join("\n");
-
-const createTrustedTooltip = (state: ClientLifecycleState): string => {
-  switch (state) {
-    case "starting":
-      return "BIRD2 language server is starting.";
-    case "stopping":
-      return "BIRD2 language server is stopping.";
-    case "running":
-      return "BIRD2 language server is running.\nClick to restart.";
-    case "error":
-      return "BIRD2 language server encountered an error.\nClick to open output channel.";
-    case "idle":
-      return "BIRD2 language server is idle.\nClick to restart.";
-    default: {
-      const exhaustiveCheck: never = state;
-      return `BIRD2 language server is in an unknown state: ${String(exhaustiveCheck)}`;
-    }
-  }
-};
+const SHOW_STATUS = "bird2-lsp.showStatus";
 
 export const createBirdStatusBarManager = (): BirdStatusBarManager => {
-  const statusBarItem = window.createStatusBarItem(
+  const item = window.createStatusBarItem(
+    "bird2-lsp.status",
     StatusBarAlignment.Right,
     100,
   );
-  statusBarItem.name = `${EXTENSION_NAME} Status`;
+  item.name = `${EXTENSION_NAME} Status`;
+  item.command = SHOW_STATUS;
+
+  let current:
+    | {
+        document: TextDocument;
+        status: ReturnType<typeof describeBirdStatus>;
+      }
+    | undefined;
+
+  const command = commands.registerCommand(SHOW_STATUS, async () => {
+    const view = current;
+    if (!view || view.document !== window.activeTextEditor?.document) return;
+
+    const action = await window.showQuickPick(view.status.actions, {
+      title: view.status.title,
+      placeHolder: "Choose a BIRD action",
+    });
+    // A workspace or editor change can invalidate the offered actions.
+    if (
+      !action ||
+      current !== view ||
+      view.document !== window.activeTextEditor?.document
+    )
+      return;
+    await commands.executeCommand(
+      action.command === "manageTrust"
+        ? "workbench.trust.manage"
+        : BIRD_COMMAND_IDS[action.command],
+    );
+  });
 
   const render = (snapshot: BirdStatusSnapshot): void => {
-    if (!snapshot.isWorkspaceTrusted) {
-      statusBarItem.text = "$(shield) BIRD2: Untrusted";
-      statusBarItem.tooltip = `Workspace is untrusted. ${EXTENSION_NAME} and fallback validation are disabled.`;
-      statusBarItem.command = "workbench.trust.manage";
-      statusBarItem.backgroundColor = new ThemeColor(
-        "statusBarItem.warningBackground",
-      );
-      statusBarItem.show();
+    const document = window.activeTextEditor?.document;
+    if (document?.languageId !== LANGUAGE_ID) {
+      current = undefined;
+      item.hide();
       return;
     }
 
-    if (!snapshot.configuration.enabled) {
-      statusBarItem.text = "$(warning) BIRD2: Fallback";
-      statusBarItem.tooltip = createFallbackTooltip();
-      statusBarItem.command = BIRD_COMMAND_IDS.validateActiveDocument;
-      statusBarItem.backgroundColor = new ThemeColor(
-        "statusBarItem.warningBackground",
-      );
-      statusBarItem.show();
-      return;
-    }
-
-    switch (snapshot.lifecycleState) {
-      case "starting":
-        statusBarItem.text = "$(sync~spin) BIRD2: Starting";
-        statusBarItem.command = BIRD_COMMAND_IDS.showOutputChannel;
-        break;
-      case "stopping":
-        statusBarItem.text = "$(sync~spin) BIRD2: Stopping";
-        statusBarItem.command = BIRD_COMMAND_IDS.showOutputChannel;
-        break;
-      case "running":
-        statusBarItem.text = "$(check) BIRD2: LSP";
-        statusBarItem.command = BIRD_COMMAND_IDS.restartLanguageServer;
-        break;
-      case "error":
-        statusBarItem.text = "$(error) BIRD2: Error";
-        statusBarItem.command = BIRD_COMMAND_IDS.showOutputChannel;
-        statusBarItem.backgroundColor = new ThemeColor(
-          "statusBarItem.errorBackground",
-        );
-        break;
-      case "idle":
-        statusBarItem.text = "$(clock) BIRD2: Idle";
-        statusBarItem.command = BIRD_COMMAND_IDS.restartLanguageServer;
-        break;
-      default: {
-        const exhaustiveCheck: never = snapshot.lifecycleState;
-        statusBarItem.text = `$(question) BIRD2: Unknown (${String(exhaustiveCheck)})`;
-        statusBarItem.command = BIRD_COMMAND_IDS.showOutputChannel;
-        break;
-      }
-    }
-
-    if (snapshot.lifecycleState !== "error") {
-      statusBarItem.backgroundColor = undefined;
-    }
-
-    statusBarItem.tooltip = createTrustedTooltip(snapshot.lifecycleState);
-    statusBarItem.show();
-  };
-
-  const dispose = (): void => {
-    statusBarItem.hide();
-    statusBarItem.dispose();
+    const status = describeBirdStatus(snapshot, document.uri.scheme === "file");
+    current = { document, status };
+    item.text = status.text;
+    item.tooltip = `${status.title}.\nShow BIRD actions`;
+    item.accessibilityInformation = {
+      label: `${status.title}. Show BIRD actions`,
+      role: "button",
+    };
+    item.backgroundColor = status.error
+      ? new ThemeColor("statusBarItem.errorBackground")
+      : undefined;
+    item.show();
   };
 
   return {
     render,
-    dispose,
+    dispose: () => {
+      current = undefined;
+      command.dispose();
+      item.dispose();
+    },
   };
 };
