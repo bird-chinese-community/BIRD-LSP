@@ -908,16 +908,20 @@ export default grammar({
             $._tuple_item,
             optional(seq(",", $._tuple_item)),
           ),
-          seq(
-            "unknown",
-            $.number,
-            ",",
-            $.simple_expression,
-            ",",
-            $.simple_expression,
-          ),
+          $._unknown_community,
         ),
         ")",
+      ),
+
+    // Share these parse states across all contexts that accept a group.
+    _unknown_community: ($) =>
+      seq(
+        "unknown",
+        $.number,
+        ",",
+        $.simple_expression,
+        ",",
+        $.simple_expression,
       ),
 
     _tuple_item: ($) =>

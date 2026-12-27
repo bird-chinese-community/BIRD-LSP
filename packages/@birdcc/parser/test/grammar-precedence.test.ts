@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Node } from "web-tree-sitter";
 import { getParser } from "../src/runtime.js";
+import { parseBirdConfig } from "../src/index.js";
 
 interface BinaryShape {
   operator: string;
@@ -57,6 +58,30 @@ const parseCondition = async (
 };
 
 describe("@birdcc/parser operator precedence", () => {
+  it.each([
+    [
+      "filter x { if foo(a, b, ) then reject ; }",
+      "parser/missing-symbol",
+      24,
+      24,
+    ],
+    ["define T = (1, 2, 3, 4);", "parser/syntax-error", 19, 21],
+    [
+      'filter test { if foo(1,(2,3),bar(1)) then accept "x",a,; }',
+      "parser/missing-symbol",
+      56,
+      56,
+    ],
+  ] as const)(
+    "preserves error ranges while editing %s",
+    async (source, code, column, endColumn) => {
+      const { issues } = await parseBirdConfig(source);
+      expect(issues).toMatchObject([
+        { code, line: 1, column, endLine: 1, endColumn },
+      ]);
+    },
+  );
+
   it("distinguishes filter members and division from IPv4 and IPv6 prefixes", async () => {
     const parser = await getParser();
     const tree = parser.parse(`

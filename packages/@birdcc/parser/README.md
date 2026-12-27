@@ -159,19 +159,19 @@ The preview provides editor queries and comment toggling. [Issue 25](https://git
 
 The grammar source is [`grammar.js`](https://github.com/bird-chinese-community/BIRD-LSP/blob/main/packages/@birdcc/parser/grammar.js) (Tree-sitter language name `bird`). The compiled grammar, `src/tree-sitter-birdcc.wasm`, is committed to the repository. `pnpm build` compiles the TypeScript and copies this file to `dist/`; it does not regenerate the grammar. Changes that do not touch `grammar.js` need neither the Tree-sitter CLI nor Emscripten.
 
-After you edit `grammar.js`, regenerate both artifacts from the repository root:
+After you edit `grammar.js`, rebuild the packaged WASM from the repository root:
 
 ```bash
-pnpm --filter @birdcc/parser build:grammar
 pnpm --filter @birdcc/parser build:wasm
 ```
 
-- `build:grammar` runs `tree-sitter generate` with the pinned `tree-sitter-cli` and writes `src/parser.c`, `src/grammar.json`, `src/node-types.json`, and `src/tree_sitter/*.h`. Git ignores these files. The script then formats the package with oxfmt and copies the WASM file to `dist/`.
-- `build:wasm` runs `tree-sitter build --wasm` on the generated sources, moves the result to `src/tree-sitter-birdcc.wasm`, and copies it to `dist/`. It requires Emscripten (`emcc`), Docker, or Podman. Without `emcc` on `PATH`, the Tree-sitter CLI runs Emscripten in a Docker or Podman container.
+`build:wasm` generates the parser in a temporary directory and uses `scripts/wasm-parser.c` to compile the lexer for size. It runs `tree-sitter build --wasm`, moves the result to `src/tree-sitter-birdcc.wasm`, and copies it to `dist/`. The CLI uses Emscripten (`emcc`) on `PATH` or runs it in Docker or Podman.
+
+For native Tree-sitter tests, run `pnpm --filter @birdcc/parser build:grammar` first. This generates `src/parser.c`, `src/grammar.json`, `src/node-types.json`, and `src/tree_sitter/*.h` with the pinned `tree-sitter-cli`. Git ignores these files. The script also formats the package with oxfmt and copies the current WASM to `dist/`.
 
 Commit the regenerated `src/tree-sitter-birdcc.wasm` together with `grammar.js`.
 
-To compile the WASM file on another machine over SSH, run `build:grammar` locally first, then:
+To generate and compile the parser on another machine over SSH, run:
 
 ```bash
 pnpm build:parser-wasm:remote --host <ssh-host>
@@ -180,7 +180,7 @@ pnpm build:parser-wasm:remote --host <ssh-host>
 The script ([`tools/build-parser-wasm-remote.mjs`](https://github.com/bird-chinese-community/BIRD-LSP/blob/main/tools/build-parser-wasm-remote.mjs)) does the following:
 
 1. Checks that `rsync` exists locally, and that `rsync` and `corepack` exist on the remote host.
-2. Copies the working tree to the remote directory with `rsync --delete`, excluding `.git/`, `node_modules/`, `.turbo/`, `.tmp/`, and `dist/`. The generated sources from `build:grammar` are part of this copy.
+2. Copies the working tree to the remote directory with `rsync --delete`, excluding `.git/`, `node_modules/`, `.turbo/`, `.tmp/`, and `dist/`.
 3. Runs `corepack enable`, `corepack pnpm install --frozen-lockfile`, and `corepack pnpm --filter @birdcc/parser build:wasm` on the remote host. The remote host needs `emcc`, Docker, or Podman.
 4. Copies `src/tree-sitter-birdcc.wasm` back.
 
