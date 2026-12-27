@@ -126,23 +126,91 @@ it("loads a release that another provider activated in the shared cache", async 
   }
 });
 
-it("repairs a damaged cache even when the published checksums are unchanged", async () => {
-  const current = release("Version-1", "2026-11-10T00:00:00Z");
+it("keeps readers on unchanged data and invalidates both address families on a new MMDB", async () => {
+  const cityFile = "DN42-IPDB-City.mmdb";
+  const updated = Buffer.from(base[cityFile]);
+  // Change one fixed-width fixture string without moving MMDB pointers.
+  const cityOffset = updated.indexOf("Test City");
+  expect(cityOffset).toBeGreaterThan(0);
+  updated.write("Next City", cityOffset, "ascii");
+  let current = base;
   const baseUrl = await serve(() => current);
   const dir = await cacheDir();
   const intel = createDn42Intel({ cacheDir: dir, baseUrl });
+  const cities = () =>
+    ["172.20.0.1", "fd42:1234::1"].map((ip) => intel.lookup(ip)?.city);
   try {
     intel.setEnabled(true);
     await intel.refresh();
-    const cache = join(dir, "typescript", "v2");
-    const { version } = JSON.parse(
-      await readFile(join(cache, "current.json"), "utf8"),
-    ) as { version: string };
-    const index = join(cache, version, "asn-index.json");
-    await writeFile(index, "truncated");
+    const first = intel.lookupAsn(4242420001);
+    expect(first).toBeDefined();
+    expect(cities()).toEqual(["Test City", "Test City"]);
     await intel.refresh();
-    expect(await readFile(index)).toEqual(current["asn-index.json"]);
-    expect(intel.lookupAsn(4242420001)?.as_name).toBe("Version-1");
+    expect(intel.lookupAsn(4242420001)).toBe(first);
+    expect(cities()).toEqual(["Test City", "Test City"]);
+
+    current = { ...base, [cityFile]: updated };
+    await intel.refresh();
+    expect(cities()).toEqual(["Next City", "Next City"]);
+    expect(intel.lookupAsn(4242420001)).not.toBe(first);
+    intel.setEnabled(false);
+    expect(cities()).toEqual([undefined, undefined]);
+
+    current = base;
+    intel.setEnabled(true);
+    await intel.refresh();
+    expect(cities()).toEqual(["Test City", "Test City"]);
+  } finally {
+    intel.dispose();
+  }
+});
+
+it.each(["truncated", "same length"])(
+  "repairs a damaged cache (%s) even when the published checksums are unchanged",
+  async (damage) => {
+    const current = release("Version-1", "2026-11-10T00:00:00Z");
+    const baseUrl = await serve(() => current);
+    const dir = await cacheDir();
+    const intel = createDn42Intel({ cacheDir: dir, baseUrl });
+    try {
+      intel.setEnabled(true);
+      await intel.refresh();
+      const cache = join(dir, "typescript", "v2");
+      const { version } = JSON.parse(
+        await readFile(join(cache, "current.json"), "utf8"),
+      ) as { version: string };
+      const index = join(cache, version, "asn-index.json");
+      const bytes = current["asn-index.json"];
+      const replacement =
+        damage === "truncated"
+          ? "truncated"
+          : bytes.toString().replace("Version-1", "Version-X");
+      await writeFile(index, replacement);
+      expect(await readFile(index)).not.toEqual(bytes);
+      await intel.refresh();
+      expect(await readFile(index)).toEqual(current["asn-index.json"]);
+      expect(intel.lookupAsn(4242420001)?.as_name).toBe("Version-1");
+    } finally {
+      intel.dispose();
+    }
+  },
+);
+
+it("repairs an unreadable pointer while the loaded release still matches the manifest", async () => {
+  const dir = await cacheDir();
+  const intel = createDn42Intel({
+    cacheDir: dir,
+    baseUrl: await serve(() => base),
+  });
+  try {
+    intel.setEnabled(true);
+    await intel.refresh();
+    const pointer = join(dir, "typescript", "v2", "current.json");
+    const original = await readFile(pointer);
+    await writeFile(pointer, "{}");
+    await intel.refresh();
+    expect(await readFile(pointer)).toEqual(original);
+    expect(intel.lookup("172.20.0.1")?.asn).toBe(4242420001);
   } finally {
     intel.dispose();
   }

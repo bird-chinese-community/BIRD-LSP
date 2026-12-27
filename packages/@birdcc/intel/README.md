@@ -52,7 +52,9 @@ Results depend on the bundled snapshot. `prefixSearch(prefix, limit = 10)` match
 
 By default the SDK downloads four MMDB files, the ASN index, release metadata and the Unicode notice from [DN42-IPDB-Releases](https://github.com/bird-chinese-community/DN42-IPDB-Releases/releases/latest). It checks their SHA-256 digests, database types and JSON schemas before activation. Set `baseUrl` to the download directory of a specific release to pin the data.
 
-Editors can open the current verified bundle while another process updates `cacheDir/typescript/v2`. The SDK serializes writers and repairs damaged files even when the remote manifest is unchanged. Each refresh uses the verified bundle returned by the SDK, including releases installed by another editor. Failed updates leave the loaded data available.
+Editors can open the current verified bundle while another process updates `cacheDir/typescript/v2`. On refresh, the provider checks the published manifest, the active cache pointer and all seven file digests under the SDK writer lock. If they match the loaded release, it keeps the readers and the parsed ASN index. For changes or repairs the SDK checks the manifest again and returns the verified bundle, including releases installed by another editor. Failed updates leave the loaded data available.
+
+Each reader caches up to 128 IPv4 and IPv6 lookups, including misses. Entries use the exact address string because hosts in the same prefix can have different observations. Switching bundles or disabling DN42 clears the cache.
 
 Updates run daily while enabled. The 10-minute deadline covers both the writer lock and downloads. Retries start after one hour and double up to one day.
 
