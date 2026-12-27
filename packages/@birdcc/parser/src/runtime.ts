@@ -1,5 +1,5 @@
 import { Language, Parser } from "web-tree-sitter";
-import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const DEFAULT_LANGUAGE_WASM_PATHS = [
@@ -11,20 +11,19 @@ let parserPromise: Promise<Parser> | null = null;
 let languageWasmPaths: string[] = [...DEFAULT_LANGUAGE_WASM_PATHS];
 
 const loadLanguage = async (): Promise<Language> => {
+  const runtime = Parser.init();
   let lastError: unknown;
 
   for (const path of languageWasmPaths) {
-    if (!existsSync(path)) {
-      continue;
-    }
-
     try {
-      return await Language.load(path);
+      const [bytes] = await Promise.all([readFile(path), runtime]);
+      return await Language.load(bytes);
     } catch (error) {
       lastError = error;
     }
   }
 
+  await runtime;
   const errorMessage =
     lastError instanceof Error ? lastError.message : String(lastError);
   const availablePaths = languageWasmPaths.join(", ");
@@ -34,7 +33,6 @@ const loadLanguage = async (): Promise<Language> => {
 };
 
 const createParser = async (): Promise<Parser> => {
-  await Parser.init();
   const language = await loadLanguage();
 
   const parser = new Parser();

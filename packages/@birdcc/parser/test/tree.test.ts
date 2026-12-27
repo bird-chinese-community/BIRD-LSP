@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { getParser } from "../src/runtime.js";
 import {
   cacheUtf8BytesForTests,
   getUtf8CacheStateForTests,
   resetUtf8CacheForTests,
+  textOf,
   toRange,
 } from "../src/tree.js";
 
@@ -69,6 +71,29 @@ describe("@birdcc/parser utf8 cache", () => {
     expect(firstState.lineStartsVersion).toBe(1);
     expect(secondState.lineStartsVersion).toBe(1);
     expect(thirdState.lineStartsVersion).toBe(2);
+  });
+
+  it("preserves UTF-16 ranges when switching between ASCII and Unicode documents", async () => {
+    const parser = await getParser();
+    for (const label of ["one", "路由🌍", "two"]) {
+      const line = `define LABEL = "${label}"; define PEER = 2001:db8::1;`;
+      const source = "# test\r\n" + line;
+      const tree = parser.parse(source);
+      if (!tree) throw new Error("Parser returned no tree");
+      try {
+        const [ip] = tree.rootNode.descendantsOfType("ipv6_literal");
+        const column = line.indexOf("2001:db8::1") + 1;
+        expect(toRange(ip, source)).toEqual({
+          line: 2,
+          column,
+          endLine: 2,
+          endColumn: column + "2001:db8::1".length,
+        });
+        expect(textOf(ip, source)).toBe("2001:db8::1");
+      } finally {
+        tree.delete();
+      }
+    }
   });
 
   it("does not store oversized source into cache", () => {

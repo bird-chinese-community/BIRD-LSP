@@ -73,6 +73,7 @@ export const pushMissingFieldIssue = (
 };
 
 export const dedupeIssues = (issues: ParseIssue[]): ParseIssue[] => {
+  if (issues.length < 2) return issues;
   const seen = new Set<string>();
   const unique: ParseIssue[] = [];
 
@@ -94,28 +95,10 @@ export const ensureBraceBalanceIssue = (
   issues: ParseIssue[],
 ): void => {
   let balance = 0;
-  let line = 1;
-  let column = 1;
-  let endLine = 1;
-  let endColumn = 1;
-
-  for (const char of source) {
-    if (char === "{") {
-      balance += 1;
-      endLine = line;
-      endColumn = column;
-    } else if (char === "}") {
-      balance -= 1;
-      endLine = line;
-      endColumn = column;
-    }
-
-    if (char === "\n") {
-      line += 1;
-      column = 1;
-    } else {
-      column += 1;
-    }
+  let lastBrace = 0;
+  for (const match of source.matchAll(/[{}]/g)) {
+    balance += match[0] === "{" ? 1 : -1;
+    lastBrace = match.index;
   }
 
   if (balance <= 0) {
@@ -129,6 +112,22 @@ export const ensureBraceBalanceIssue = (
     return;
   }
 
+  let endLine = 1;
+  let lineStart = 0;
+  for (
+    let next = source.indexOf("\n");
+    next >= 0 && next < lastBrace;
+    next = source.indexOf("\n", lineStart)
+  ) {
+    endLine++;
+    lineStart = next + 1;
+  }
+  // Brace diagnostics count Unicode code points, even for astral characters.
+  let endColumn = 1;
+  for (let index = lineStart; index < lastBrace; index++) {
+    if ((source.codePointAt(index) ?? 0) > 0xffff) index++;
+    endColumn++;
+  }
   issues.push({
     code: "syntax/unbalanced-brace",
     message: "Missing '}' to close block",
@@ -308,6 +307,7 @@ export const suppressRecoverableSyntaxIssues = (
   issues: ParseIssue[],
   source: string,
 ): ParseIssue[] => {
+  if (!issues.length) return issues;
   const lines = linesOf(source);
   return issues.filter((issue) => !isRecoverableSyntaxIssue(issue, lines));
 };

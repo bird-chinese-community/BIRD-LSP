@@ -300,14 +300,6 @@ export const isIpLiteralCandidate = (value: string): boolean => {
   return false;
 };
 
-export const protocolStatementNodesOf = (
-  blockNode: SyntaxNode,
-): SyntaxNode[] => {
-  return blockNode.namedChildren.filter((child) =>
-    PROTOCOL_STATEMENT_TYPES.has(child.type),
-  );
-};
-
 export const protocolTypeTextAndRange = (
   protocolTypeNode: SyntaxNode | null,
   protocolVariantNode: SyntaxNode | null,

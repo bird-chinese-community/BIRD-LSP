@@ -10,6 +10,9 @@ import {
 const VALID_WASM_PATH = fileURLToPath(
   new URL("../src/tree-sitter-birdcc.wasm", import.meta.url),
 );
+const MISSING_WASM_PATH = fileURLToPath(
+  new URL("./missing.wasm", import.meta.url),
+);
 
 describe("@birdcc/parser runtime", () => {
   afterEach(() => {
@@ -28,8 +31,20 @@ describe("@birdcc/parser runtime", () => {
     expect(parserA).toBe(parserC);
   });
 
+  it("loads the next grammar candidate when the first file is missing", async () => {
+    setLanguageWasmPathsForTests([MISSING_WASM_PATH, VALID_WASM_PATH]);
+    const [ipv4, ipv6] = await Promise.all([
+      parseBirdConfig("router id 192.0.2.1;"),
+      parseBirdConfig("define PEER = 2001:db8::1;"),
+    ]);
+    expect(ipv4.issues).toEqual([]);
+    expect(ipv6.issues).toEqual([]);
+    expect(ipv4.program.declarations[0]?.kind).toBe("router-id");
+    expect(ipv6.program.declarations[0]?.kind).toBe("define");
+  });
+
   it("recovers from initialization failure and supports retry", async () => {
-    setLanguageWasmPathsForTests(["/tmp/not-found-tree-sitter-birdcc.wasm"]);
+    setLanguageWasmPathsForTests([MISSING_WASM_PATH]);
     await expect(getParser()).rejects.toThrow(
       "Unable to load Tree-sitter WASM language",
     );
@@ -39,7 +54,7 @@ describe("@birdcc/parser runtime", () => {
   });
 
   it("returns degraded parse result when runtime cannot be initialized", async () => {
-    setLanguageWasmPathsForTests(["/tmp/not-found-tree-sitter-birdcc.wasm"]);
+    setLanguageWasmPathsForTests([MISSING_WASM_PATH]);
     const parsed = await parseBirdConfig(
       "protocol bgp edge { local as 65001; }",
     );
