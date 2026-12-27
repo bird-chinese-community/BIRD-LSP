@@ -1,7 +1,15 @@
 import { strict as assert } from "node:assert";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { createServer } from "node:http";
+import { isIP } from "node:net";
 import { cpus } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,6 +21,7 @@ import {
 } from "../packages/@birdcc/parser/dist/index.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const filter = new RegExp(process.env.DN42_BENCH_FILTER ?? ".*");
 assert.equal(typeof globalThis.gc, "function", "Run Node with --expose-gc");
 const mitataPackage = JSON.parse(
   await readFile(join(root, "node_modules/mitata/package.json"), "utf8"),
@@ -104,6 +113,44 @@ const cacheDir = join(directory, "warm");
 const warm = createDn42Intel({ cacheDir, baseUrl });
 const disabled = createDn42Intel({ cacheDir, baseUrl });
 const inputs = [];
+const addressSeries = [];
+
+function registerAddressSeries() {
+  const { asns } = JSON.parse(artifacts.get("asn-index.json").toString("utf8"));
+  const addresses = new Set(
+    Object.values(asns).flatMap(({ prefixes }) =>
+      prefixes.map((prefix) => prefix.split("/")[0]),
+    ),
+  );
+  for (const family of [4, 6]) {
+    const pool = [...addresses]
+      .filter((ip) => isIP(ip) === family)
+      .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
+    assert.ok(pool.length >= 512, `Need 512 distinct IPv${family} addresses`);
+    const rotation = Array.from(
+      { length: 512 },
+      (_, index) => pool[Math.floor((index * pool.length) / 512)],
+    );
+    for (const ip of rotation) assert.equal(warm.lookup(ip)?.ip, ip);
+    // Every fifth request visits another host. The rest cycle through 32 peers.
+    const mixed = Array.from(
+      { length: 2048 },
+      (_, index) => rotation[index % 5 === 0 ? 32 + index / 5 : index % 32],
+    );
+    for (const [label, sequence] of Object.entries({ rotation, mixed })) {
+      const name = `series / IPv${family} / ${label}`;
+      addressSeries.push({
+        name,
+        lookupsPerOperation: sequence.length,
+        distinct: new Set(sequence).size,
+        sha256: digest(JSON.stringify(sequence)),
+      });
+      bench(name, () => {
+        for (const ip of sequence) do_not_optimize(warm.lookup(ip));
+      });
+    }
+  }
+}
 
 try {
   warm.setEnabled(true);
@@ -135,13 +182,13 @@ try {
   }
 
   group("Local lookup (loaded readers)", () => {
-    for (const [label, provider, ip] of [
+    for (const [label, provider, ip] of /** @type {const} */ ([
       ["disabled control", disabled, addresses.ipv4],
       ["IPv4 hit", warm, addresses.ipv4],
       ["IPv6 hit", warm, addresses.ipv6],
       ["IPv4 miss", warm, "203.0.113.7"],
       ["invalid address", warm, "not-an-ip"],
-    ]) {
+    ])) {
       bench(`lookup / ${label}`, function* () {
         yield {
           0: () => ip,
@@ -152,11 +199,11 @@ try {
         };
       });
     }
-    for (const [label, provider, asn] of [
+    for (const [label, provider, asn] of /** @type {const} */ ([
       ["disabled ASN control", disabled, expected.ipv4],
       ["ASN hit", warm, expected.ipv4],
       ["ASN miss", warm, 1],
-    ]) {
+    ])) {
       bench(`lookup / ${label}`, function* () {
         yield {
           0: () => asn,
@@ -168,6 +215,17 @@ try {
       });
     }
   });
+
+  if (
+    externalData &&
+    ["IPv4", "IPv6"].some((family) =>
+      ["rotation", "mixed"].some((label) =>
+        filter.test(`series / ${family} / ${label}`),
+      ),
+    )
+  ) {
+    group("Address series (one complete pass)", registerAddressSeries);
+  }
 
   for (const count of [10, 1_000, 10_000]) {
     const prefix = Array.from(
@@ -202,12 +260,12 @@ try {
         sink = await parseBirdConfig(input);
         return do_not_optimize(sink);
       });
-      for (const [label, position] of [
-        ["IP after Unicode", hit],
-        ["ASN after Unicode", asnHit],
-        ["comment", comment],
-        ["non-IP token", miss],
-      ]) {
+      for (const [label, position] of Object.entries({
+        "IP after Unicode": hit,
+        "ASN after Unicode": asnHit,
+        comment,
+        "non-IP token": miss,
+      })) {
         bench(`parser / ${count} / ${label}`, async () => {
           sink = await findNetworkLiteralAt(input, position);
           return do_not_optimize(sink);
@@ -266,7 +324,7 @@ try {
   const result = await run({
     format: "quiet",
     throw: true,
-    filter: new RegExp(process.env.DN42_BENCH_FILTER ?? ".*"),
+    filter,
   });
   assert.equal(warm.lookup(addresses.ipv4)?.asn, expected.ipv4);
   assert.equal(warm.lookup(addresses.ipv6)?.asn, expected.ipv6);
@@ -289,7 +347,10 @@ try {
         await Promise.all(
           [
             "tools/bench-dn42.mjs",
-            "packages/@birdcc/intel/dist/dn42.js",
+            ...(await readdir(join(root, "packages/@birdcc/intel/dist")))
+              .filter((name) => name.startsWith("dn42") && name.endsWith(".js"))
+              .sort()
+              .map((name) => `packages/@birdcc/intel/dist/${name}`),
             "packages/@birdcc/parser/dist/index.js",
             "packages/@birdcc/intel/node_modules/@birdcc/dn42-ipdb/dist/index.js",
           ].map(async (name) => [
@@ -306,6 +367,7 @@ try {
       releaseRepository: sourceMetadata.release_repository,
       artifacts: sourceArtifacts,
       inputs,
+      addressSeries,
       requests,
       artifactRequests,
       mmdbRequests,
