@@ -13,6 +13,7 @@ let cachedSourceForBytes: string | null = null;
 let cachedUtf8Bytes: Buffer | null = null;
 let cachedSourceForLineStarts: string | null = null;
 let cachedLineStarts: number[] | null = null;
+let cachedAscii = false;
 const UTF8_CACHE_LIMIT_BYTES = 4 * 1024 * 1024;
 const UTF8_CACHE_TTL_MS = 30_000;
 let cachedUtf8BytesUpdatedAt = 0;
@@ -25,6 +26,7 @@ const clearTextCaches = (): void => {
   cachedUtf8Bytes = null;
   cachedSourceForLineStarts = null;
   cachedLineStarts = null;
+  cachedAscii = false;
   cachedUtf8BytesUpdatedAt = 0;
   cachedLineStartsUpdatedAt = 0;
 };
@@ -75,7 +77,12 @@ const nodeCodeUnitSpan = (
 
   const inBounds =
     startIndex >= 0 && endIndex >= startIndex && endIndex <= source.length;
-  if (inBounds && source.slice(startIndex, endIndex) === node.text) {
+  // On ASCII input, byte offsets and UTF-16 indices always agree.
+  if (
+    inBounds &&
+    ((cachedAscii && source === cachedSourceForLineStarts) ||
+      source.slice(startIndex, endIndex) === node.text)
+  ) {
     return { startIndex, endIndex };
   }
 
@@ -87,30 +94,31 @@ const nodeCodeUnitSpan = (
 };
 
 export const lineStartsOf = (source: string): number[] => {
-  const estimatedBytes = Buffer.byteLength(source, "utf8");
-  const canUseCache = estimatedBytes <= UTF8_CACHE_LIMIT_BYTES;
+  const now = Date.now();
   if (
-    canUseCache &&
     cachedSourceForLineStarts === source &&
     cachedLineStarts &&
-    Date.now() - cachedLineStartsUpdatedAt <= UTF8_CACHE_TTL_MS
+    now - cachedLineStartsUpdatedAt <= UTF8_CACHE_TTL_MS
   ) {
-    cachedLineStartsUpdatedAt = Date.now();
+    cachedLineStartsUpdatedAt = now;
     return cachedLineStarts;
   }
 
   const starts = [0];
-
-  for (let index = 0; index < source.length; index += 1) {
-    if (source[index] === "\n") {
-      starts.push(index + 1);
-    }
+  for (
+    let index = source.indexOf("\n");
+    index >= 0;
+    index = source.indexOf("\n", index + 1)
+  ) {
+    starts.push(index + 1);
   }
 
-  if (canUseCache) {
+  const estimatedBytes = Buffer.byteLength(source, "utf8");
+  if (estimatedBytes <= UTF8_CACHE_LIMIT_BYTES) {
+    cachedAscii = estimatedBytes === source.length;
     cachedSourceForLineStarts = source;
     cachedLineStarts = starts;
-    cachedLineStartsUpdatedAt = Date.now();
+    cachedLineStartsUpdatedAt = now;
     cachedLineStartsVersion += 1;
   }
 
@@ -170,17 +178,9 @@ export const toRange = (node: SyntaxNode, source?: string): SourceRange => {
     };
   }
 
-  const { startIndex, endIndex } = nodeCodeUnitSpan(node, source);
   const lineStarts = lineStartsOf(source);
-  const start = indexToLineColumn(startIndex, lineStarts);
-  const end = indexToLineColumn(endIndex, lineStarts);
-
-  return {
-    line: start.line,
-    column: start.column,
-    endLine: end.line,
-    endColumn: end.column,
-  };
+  const { startIndex, endIndex } = nodeCodeUnitSpan(node, source);
+  return indexToRange(source, lineStarts, startIndex, endIndex);
 };
 
 export const findMatchingBraceIndex = (

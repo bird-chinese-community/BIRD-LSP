@@ -1,7 +1,6 @@
 import type { Node as SyntaxNode } from "web-tree-sitter";
 import type {
   ChannelEntry,
-  ChannelStatement,
   ExportStatement,
   ImportStatement,
   ParseIssue,
@@ -14,12 +13,10 @@ import type {
 } from "../types.js";
 import { pushMissingFieldIssue } from "../issues.js";
 import {
-  findMatchingBraceIndex,
   indexToRange,
   isPresentNode,
   lineStartsOf,
   mergeRanges,
-  rangeContains,
   textOf,
   toRange,
 } from "../tree.js";
@@ -30,7 +27,6 @@ import {
   isIpLiteralCandidate,
   normalizeChannelType,
   protocolTypeTextAndRange,
-  protocolStatementNodesOf,
   splitTopLevelStatements,
   stripTrailingComment,
 } from "./shared.js";
@@ -42,161 +38,6 @@ import {
   parseRadvPrefixTextStatement,
 } from "./protocol-radv.js";
 
-const COMPOUND_CHANNEL_HEADER =
-  /\b(ipv6\s+sadr|ipv4\s+mpls|ipv6\s+mpls|vpn4\s+mpls|vpn6\s+mpls)\s*\{/gi;
-
-const fallbackEntryRange = (
-  source: string,
-  lineStarts: number[],
-  bodyStartIndex: number,
-  matchIndex: number,
-  matchText: string,
-): SourceRange =>
-  indexToRange(
-    source,
-    lineStarts,
-    bodyStartIndex + matchIndex,
-    bodyStartIndex + matchIndex + matchText.length,
-  );
-
-const tokenStartInMatch = (matchText: string, token: string): number =>
-  matchText.toLowerCase().lastIndexOf(token.toLowerCase());
-
-const fallbackTokenRange = (
-  source: string,
-  lineStarts: number[],
-  tokenStartIndex: number,
-  token: string,
-): SourceRange =>
-  indexToRange(
-    source,
-    lineStarts,
-    tokenStartIndex,
-    tokenStartIndex + token.length,
-  );
-
-const parseFallbackChannelEntries = (
-  source: string,
-  lineStarts: number[],
-  openBraceIndex: number,
-  closeBraceIndex: number,
-): ChannelEntry[] => {
-  const bodyText = source.slice(openBraceIndex + 1, closeBraceIndex);
-  const bodyStartIndex = openBraceIndex + 1;
-  const entries: ChannelEntry[] = [];
-  const entryPattern =
-    /\b(?:(domain)\s+([A-Za-z_][A-Za-z0-9_-]*)|(table)\s+([A-Za-z_][A-Za-z0-9_-]*)|(label)\s+(range)\s+([A-Za-z_][A-Za-z0-9_-]*)|(label)\s+(policy)\s+([A-Za-z_][A-Za-z0-9_-]*))\s*;/gi;
-
-  for (const match of bodyText.matchAll(entryPattern)) {
-    if (match.index === undefined) {
-      continue;
-    }
-
-    const entryStart = bodyStartIndex + match.index;
-    const entryRange = fallbackEntryRange(
-      source,
-      lineStarts,
-      bodyStartIndex,
-      match.index,
-      match[0],
-    );
-
-    const domainName = match[2];
-    if (domainName) {
-      const domainNameStart =
-        entryStart + tokenStartInMatch(match[0], domainName);
-      entries.push({
-        kind: "domain",
-        domainName,
-        domainNameRange: fallbackTokenRange(
-          source,
-          lineStarts,
-          domainNameStart,
-          domainName,
-        ),
-        ...entryRange,
-      });
-      continue;
-    }
-
-    const tableName = match[4];
-    if (tableName) {
-      const tableNameStart =
-        entryStart + tokenStartInMatch(match[0], tableName);
-      entries.push({
-        kind: "table",
-        tableName,
-        tableNameRange: fallbackTokenRange(
-          source,
-          lineStarts,
-          tableNameStart,
-          tableName,
-        ),
-        ...entryRange,
-      });
-      continue;
-    }
-
-    const labelRange = match[7];
-    if (labelRange) {
-      const labelRangeStart =
-        entryStart + tokenStartInMatch(match[0], labelRange);
-      entries.push({
-        kind: "label-range",
-        range: labelRange,
-        rangeRange: fallbackTokenRange(
-          source,
-          lineStarts,
-          labelRangeStart,
-          labelRange,
-        ),
-        ...entryRange,
-      });
-      continue;
-    }
-
-    const labelPolicy = match[10];
-    if (labelPolicy) {
-      const policy = labelPolicy.toLowerCase();
-      const labelPolicyStart =
-        entryStart + tokenStartInMatch(match[0], labelPolicy);
-      entries.push({
-        kind: "label-policy",
-        policy:
-          policy === "static" ||
-          policy === "prefix" ||
-          policy === "aggregate" ||
-          policy === "vrf"
-            ? policy
-            : "other",
-        policyRange: fallbackTokenRange(
-          source,
-          lineStarts,
-          labelPolicyStart,
-          labelPolicy,
-        ),
-        ...entryRange,
-      });
-    }
-  }
-
-  return entries;
-};
-
-const parseFallbackCompoundChannelEntries = (
-  source: string,
-  lineStarts: number[],
-  openBraceIndex: number,
-  closeBraceIndex: number,
-): ChannelEntry[] =>
-  parseFallbackChannelEntries(
-    source,
-    lineStarts,
-    openBraceIndex,
-    closeBraceIndex,
-  );
-
-// Keep API near parseProtocolStatements and channel fallback behavior.
 const parseImportExportNode = (
   statementNode: SyntaxNode,
   source: string,
@@ -313,8 +154,9 @@ const parseChannelEntries = (
     }
 
     const entryRange = toRange(entryNode, source);
+    const type = entryNode.type;
 
-    if (entryNode.type === "channel_table_statement") {
+    if (type === "channel_table_statement") {
       const tableNameNode = entryNode.childForFieldName("table_name");
       entries.push({
         kind: "table",
@@ -330,7 +172,7 @@ const parseChannelEntries = (
     }
 
     if (
-      entryNode.type === "identifier" &&
+      type === "identifier" &&
       textOf(entryNode, source).toLowerCase() === "table" &&
       namedChildren[index + 1]?.type === "identifier"
     ) {
@@ -349,10 +191,7 @@ const parseChannelEntries = (
       continue;
     }
 
-    if (
-      entryNode.type === "import_statement" ||
-      entryNode.type === "export_statement"
-    ) {
+    if (type === "import_statement" || type === "export_statement") {
       const statement = parseImportExportNode(entryNode, source);
       const clauseText = statement.clauseText?.toLowerCase() ?? "";
 
@@ -457,7 +296,7 @@ const parseChannelEntries = (
       continue;
     }
 
-    if (entryNode.type === "channel_limit_statement") {
+    if (type === "channel_limit_statement") {
       const directionNode = entryNode.childForFieldName("direction");
       const limitValueNode = entryNode.childForFieldName("limit_value");
       const limitActionNode = entryNode.childForFieldName("limit_action");
@@ -489,7 +328,7 @@ const parseChannelEntries = (
       continue;
     }
 
-    if (entryNode.type === "channel_debug_statement") {
+    if (type === "channel_debug_statement") {
       const debugClauseNode = entryNode.childForFieldName("debug_clause");
       entries.push({
         kind: "debug",
@@ -502,7 +341,7 @@ const parseChannelEntries = (
     }
 
     if (
-      entryNode.type === "identifier" &&
+      type === "identifier" &&
       textOf(entryNode, source).toLowerCase() === "debug" &&
       namedChildren[index + 1]
     ) {
@@ -517,7 +356,7 @@ const parseChannelEntries = (
       continue;
     }
 
-    if (entryNode.type === "channel_keep_filtered_statement") {
+    if (type === "channel_keep_filtered_statement") {
       const switchValueNode = entryNode.childForFieldName("switch_value");
       entries.push({
         kind: "keep-filtered",
@@ -532,7 +371,7 @@ const parseChannelEntries = (
       continue;
     }
 
-    if (entryNode.type === "expression_statement") {
+    if (type === "expression_statement") {
       const phraseNode = entryNode.namedChildren.find(
         (child) => child.type === "phrase_clause",
       );
@@ -1117,73 +956,70 @@ const parseBgpBoolOption = (
   };
 };
 
-const parseBgpPhraseBoolOption = (
-  phraseNodes: SyntaxNode[],
-  source: string,
-  statementRange: SourceRange,
-  phrase: string[],
+type BgpSessionOption = [
+  keywords: string[],
   option: Extract<ProtocolStatement, { kind: "bgp-option" }>["option"],
-): ProtocolStatement | undefined => {
-  if (phraseNodes.length !== phrase.length + 1) {
-    return undefined;
-  }
+  kind: "boolean" | "value",
+];
 
-  const matches = phrase.every(
-    (text, index) => phraseTextAt(phraseNodes, index, source) === text,
-  );
-  if (!matches) {
-    return undefined;
+// Preserve matching order for "confederation member" and "confederation".
+const indexSessionOptions = (options: BgpSessionOption[]) => {
+  const byKeyword = new Map<string, BgpSessionOption[]>();
+  for (const option of options) {
+    const first = option[0][0];
+    const candidates = byKeyword.get(first);
+    if (candidates) candidates.push(option);
+    else byKeyword.set(first, [option]);
   }
-
-  const valueNode = phraseNodes[phrase.length];
-  const valueText = isNode(valueNode) ? textOf(valueNode, source) : undefined;
-  const value = parseBoolToken(valueText);
-  if (value === undefined) {
-    return undefined;
-  }
-
-  return {
-    kind: "bgp-option",
-    option,
-    value,
-    valueText,
-    valueRange: isNode(valueNode) ? toRange(valueNode, source) : undefined,
-    ...statementRange,
-  };
+  return byKeyword;
 };
 
-const parseBgpPhraseValueOption = (
-  phraseNodes: SyntaxNode[],
-  source: string,
-  statementRange: SourceRange,
-  phrase: string[],
-  option: Extract<ProtocolStatement, { kind: "bgp-option" }>["option"],
-): ProtocolStatement | undefined => {
-  if (phraseNodes.length < phrase.length + 1) {
-    return undefined;
-  }
-
-  const matches = phrase.every(
-    (text, index) => phraseTextAt(phraseNodes, index, source) === text,
-  );
-  if (!matches) {
-    return undefined;
-  }
-
-  const value = phraseTailFrom(phraseNodes, phrase.length, source);
-  if (!value) {
-    return undefined;
-  }
-
-  return {
-    kind: "bgp-option",
-    option,
-    value: value.text,
-    valueText: value.text,
-    valueRange: value.range,
-    ...statementRange,
-  };
-};
+const BGP_SESSION_OPTIONS = indexSessionOptions([
+  [["allow", "bgp_med"], "allow-bgp-med", "boolean"],
+  [["allow", "bgp_local_pref"], "allow-bgp-local-pref", "boolean"],
+  [["allow", "as", "sets"], "allow-as-sets", "boolean"],
+  [["ttl", "security"], "ttl-security", "boolean"],
+  [["check", "link"], "check-link", "boolean"],
+  [["enforce", "first", "as"], "enforce-first-as", "boolean"],
+  [["require", "roles"], "require-roles", "boolean"],
+  [["disable", "rx"], "disable-rx", "boolean"],
+  [["disable", "after", "error"], "disable-after-error", "boolean"],
+  [["disable", "after", "cease"], "disable-after-cease", "boolean"],
+  [["confederation", "member"], "confederation-member", "boolean"],
+  [["onlink"], "onlink", "boolean"],
+  [["path", "metric"], "path-metric", "boolean"],
+  [["med", "metric"], "med-metric", "boolean"],
+  [["deterministic", "med"], "deterministic-med", "boolean"],
+  [["igp", "metric"], "igp-metric", "boolean"],
+  [["prefer", "older"], "prefer-older", "boolean"],
+  [["local", "role"], "local-role", "value"],
+  [["graceful", "restart", "time"], "graceful-restart-time", "value"],
+  [
+    ["min", "graceful", "restart", "time"],
+    "min-graceful-restart-time",
+    "value",
+  ],
+  [
+    ["max", "graceful", "restart", "time"],
+    "max-graceful-restart-time",
+    "value",
+  ],
+  [["long", "lived", "stale", "time"], "long-lived-stale-time", "value"],
+  [
+    ["min", "long", "lived", "stale", "time"],
+    "min-long-lived-stale-time",
+    "value",
+  ],
+  [
+    ["max", "long", "lived", "stale", "time"],
+    "max-long-lived-stale-time",
+    "value",
+  ],
+  [["default", "bgp_med"], "default-bgp-med", "value"],
+  [["default", "bgp_local_pref"], "default-bgp-local-pref", "value"],
+  [["tx", "size", "warning"], "tx-size-warning", "value"],
+  [["confederation"], "confederation", "value"],
+]);
 
 const normalizeBgpCeaseFlag = (flagText: string): string =>
   flagText.trim().toLowerCase().replace(/\s+/gu, "-");
@@ -1235,12 +1071,11 @@ const parseBgpDisableAfterCeaseFlagSet = (
 };
 
 const parseBgpCapabilityStatement = (
+  modeText: string,
   phraseNodes: SyntaxNode[],
   source: string,
   statementRange: SourceRange,
 ): ProtocolStatement | undefined => {
-  const modeText = phraseTextAt(phraseNodes, 0, source);
-
   if (modeText === "capabilities" && phraseNodes.length <= 2) {
     const valueNode = phraseNodes[1];
     const valueText = isNode(valueNode) ? textOf(valueNode, source) : undefined;
@@ -1405,6 +1240,10 @@ const parseProtocolOptionStatement = (
 
   const statementRange = toRange(statementNode, source);
   const optionText = textOf(optionNode, source).toLowerCase();
+
+  if (optionText === "route") {
+    return parseStaticRouteStatement(phraseNodes, source, statementRange);
+  }
 
   if (optionText === "disabled") {
     const valueNode = phraseNodes[1];
@@ -1679,6 +1518,7 @@ const parseProtocolOptionStatement = (
   }
 
   const bgpCapabilityStatement = parseBgpCapabilityStatement(
+    optionText,
     phraseNodes,
     source,
     statementRange,
@@ -1687,210 +1527,39 @@ const parseProtocolOptionStatement = (
     return bgpCapabilityStatement;
   }
 
-  const bgpSessionBoolOption =
-    parseBgpPhraseBoolOption(
-      phraseNodes,
-      source,
-      statementRange,
-      ["allow", "bgp_med"],
-      "allow-bgp-med",
-    ) ??
-    parseBgpPhraseBoolOption(
-      phraseNodes,
-      source,
-      statementRange,
-      ["allow", "bgp_local_pref"],
-      "allow-bgp-local-pref",
-    ) ??
-    parseBgpPhraseBoolOption(
-      phraseNodes,
-      source,
-      statementRange,
-      ["allow", "as", "sets"],
-      "allow-as-sets",
-    ) ??
-    parseBgpPhraseBoolOption(
-      phraseNodes,
-      source,
-      statementRange,
-      ["ttl", "security"],
-      "ttl-security",
-    ) ??
-    parseBgpPhraseBoolOption(
-      phraseNodes,
-      source,
-      statementRange,
-      ["check", "link"],
-      "check-link",
-    ) ??
-    parseBgpPhraseBoolOption(
-      phraseNodes,
-      source,
-      statementRange,
-      ["enforce", "first", "as"],
-      "enforce-first-as",
-    ) ??
-    parseBgpPhraseBoolOption(
-      phraseNodes,
-      source,
-      statementRange,
-      ["require", "roles"],
-      "require-roles",
-    ) ??
-    parseBgpPhraseBoolOption(
-      phraseNodes,
-      source,
-      statementRange,
-      ["disable", "rx"],
-      "disable-rx",
-    ) ??
-    parseBgpPhraseBoolOption(
-      phraseNodes,
-      source,
-      statementRange,
-      ["disable", "after", "error"],
-      "disable-after-error",
-    ) ??
-    parseBgpPhraseBoolOption(
-      phraseNodes,
-      source,
-      statementRange,
-      ["disable", "after", "cease"],
-      "disable-after-cease",
-    ) ??
-    parseBgpPhraseBoolOption(
-      phraseNodes,
-      source,
-      statementRange,
-      ["confederation", "member"],
-      "confederation-member",
-    ) ??
-    parseBgpPhraseBoolOption(
-      phraseNodes,
-      source,
-      statementRange,
-      ["onlink"],
-      "onlink",
-    ) ??
-    parseBgpPhraseBoolOption(
-      phraseNodes,
-      source,
-      statementRange,
-      ["path", "metric"],
-      "path-metric",
-    ) ??
-    parseBgpPhraseBoolOption(
-      phraseNodes,
-      source,
-      statementRange,
-      ["med", "metric"],
-      "med-metric",
-    ) ??
-    parseBgpPhraseBoolOption(
-      phraseNodes,
-      source,
-      statementRange,
-      ["deterministic", "med"],
-      "deterministic-med",
-    ) ??
-    parseBgpPhraseBoolOption(
-      phraseNodes,
-      source,
-      statementRange,
-      ["igp", "metric"],
-      "igp-metric",
-    ) ??
-    parseBgpPhraseBoolOption(
-      phraseNodes,
-      source,
-      statementRange,
-      ["prefer", "older"],
-      "prefer-older",
-    );
-  if (bgpSessionBoolOption) {
-    return bgpSessionBoolOption;
-  }
+  for (const [keywords, option, kind] of BGP_SESSION_OPTIONS.get(optionText) ??
+    []) {
+    if (phraseNodes.length <= keywords.length) continue;
+    if (kind === "boolean" && phraseNodes.length !== keywords.length + 1)
+      continue;
+    if (
+      !keywords.every(
+        (word, index) =>
+          index === 0 || phraseTextAt(phraseNodes, index, source) === word,
+      )
+    )
+      continue;
 
-  const bgpSessionValueOption =
-    parseBgpPhraseValueOption(
-      phraseNodes,
-      source,
-      statementRange,
-      ["local", "role"],
-      "local-role",
-    ) ??
-    parseBgpPhraseValueOption(
-      phraseNodes,
-      source,
-      statementRange,
-      ["graceful", "restart", "time"],
-      "graceful-restart-time",
-    ) ??
-    parseBgpPhraseValueOption(
-      phraseNodes,
-      source,
-      statementRange,
-      ["min", "graceful", "restart", "time"],
-      "min-graceful-restart-time",
-    ) ??
-    parseBgpPhraseValueOption(
-      phraseNodes,
-      source,
-      statementRange,
-      ["max", "graceful", "restart", "time"],
-      "max-graceful-restart-time",
-    ) ??
-    parseBgpPhraseValueOption(
-      phraseNodes,
-      source,
-      statementRange,
-      ["long", "lived", "stale", "time"],
-      "long-lived-stale-time",
-    ) ??
-    parseBgpPhraseValueOption(
-      phraseNodes,
-      source,
-      statementRange,
-      ["min", "long", "lived", "stale", "time"],
-      "min-long-lived-stale-time",
-    ) ??
-    parseBgpPhraseValueOption(
-      phraseNodes,
-      source,
-      statementRange,
-      ["max", "long", "lived", "stale", "time"],
-      "max-long-lived-stale-time",
-    ) ??
-    parseBgpPhraseValueOption(
-      phraseNodes,
-      source,
-      statementRange,
-      ["default", "bgp_med"],
-      "default-bgp-med",
-    ) ??
-    parseBgpPhraseValueOption(
-      phraseNodes,
-      source,
-      statementRange,
-      ["default", "bgp_local_pref"],
-      "default-bgp-local-pref",
-    ) ??
-    parseBgpPhraseValueOption(
-      phraseNodes,
-      source,
-      statementRange,
-      ["tx", "size", "warning"],
-      "tx-size-warning",
-    ) ??
-    parseBgpPhraseValueOption(
-      phraseNodes,
-      source,
-      statementRange,
-      ["confederation"],
-      "confederation",
-    );
-  if (bgpSessionValueOption) {
-    return bgpSessionValueOption;
+    if (kind === "boolean") {
+      const parsed = parseBgpBoolOption(
+        phraseNodes,
+        source,
+        option,
+        statementRange,
+      );
+      if (parsed) return parsed;
+    } else {
+      const value = phraseTailFrom(phraseNodes, keywords.length, source);
+      if (value)
+        return {
+          kind: "bgp-option",
+          option,
+          value: value.text,
+          valueText: value.text,
+          valueRange: value.range,
+          ...statementRange,
+        };
+    }
   }
 
   if (optionText === "direct" && phraseNodes.length === 1) {
@@ -4548,20 +4217,11 @@ const parseProtocolInterfaceTextStatement = (
 };
 
 const parseStaticRouteStatement = (
-  statementNode: SyntaxNode,
+  phraseNodes: SyntaxNode[],
   source: string,
+  statementRange: SourceRange,
 ): StaticRouteStatement | undefined => {
-  if (statementNode.type !== "expression_statement") {
-    return undefined;
-  }
-
-  const phraseNodes = phraseNodesOf(statementNode);
-  if (
-    textOf(phraseNodes[0], source).toLowerCase() !== "route" ||
-    !isPresentNode(phraseNodes[1])
-  ) {
-    return undefined;
-  }
+  if (!isPresentNode(phraseNodes[1])) return undefined;
 
   let destinationIndex = -1;
   for (let index = 2; index < phraseNodes.length; index += 1) {
@@ -4572,10 +4232,16 @@ const parseStaticRouteStatement = (
     }
   }
 
-  const routeTargetNodes =
-    destinationIndex === -1
-      ? phraseNodes.slice(1)
-      : phraseNodes.slice(1, destinationIndex);
+  const routeTargetNodes = phraseNodes.slice(
+    1,
+    destinationIndex === -1 ? undefined : destinationIndex,
+  );
+  // The static route target spans only the address family of a FlowSpec value.
+  if (routeTargetNodes[0]?.type === "flow_literal") {
+    const family = routeTargetNodes[0].childForFieldName("family");
+    if (!isPresentNode(family)) return undefined;
+    routeTargetNodes[0] = family;
+  }
   const routeTargetStart = routeTargetNodes[0];
   const routeTargetEnd = routeTargetNodes.at(-1);
   if (!isNode(routeTargetStart) || !isNode(routeTargetEnd)) {
@@ -4631,7 +4297,7 @@ const parseStaticRouteStatement = (
         ? optionNodes.map((node) => textOf(node, source)).join(" ")
         : undefined,
     options: options.length > 0 ? options : undefined,
-    ...toRange(statementNode, source),
+    ...statementRange,
   };
 };
 
@@ -5070,88 +4736,20 @@ const parseRpkiStatement = (
   );
 };
 
-const collectCompoundChannelFallbacks = (
-  blockNode: SyntaxNode,
-  source: string,
-): ChannelStatement[] => {
-  const blockText = textOf(blockNode, source);
-  const blockStart = blockNode.startIndex;
-  const lineStarts = lineStartsOf(source);
-  const channels: ChannelStatement[] = [];
-
-  for (const match of blockText.matchAll(COMPOUND_CHANNEL_HEADER)) {
-    const headerText = match[1];
-    if (!headerText || match.index === undefined) {
-      continue;
-    }
-
-    const headerStart = blockStart + match.index;
-    const openBraceIndex = source.indexOf("{", headerStart + headerText.length);
-    if (openBraceIndex === -1) {
-      continue;
-    }
-
-    const closeBraceIndex = findMatchingBraceIndex(source, openBraceIndex);
-    if (closeBraceIndex === -1) {
-      continue;
-    }
-
-    const semicolonIndex =
-      source[closeBraceIndex + 1] === ";"
-        ? closeBraceIndex + 2
-        : closeBraceIndex + 1;
-    const channelRange = indexToRange(
-      source,
-      lineStarts,
-      headerStart,
-      semicolonIndex,
-    );
-    const channelType = normalizeChannelType(headerText);
-    if (channelType === "unknown") {
-      continue;
-    }
-
-    channels.push({
-      kind: "channel",
-      channelType,
-      channelTypeRange: indexToRange(
-        source,
-        lineStarts,
-        headerStart,
-        headerStart + headerText.length,
-      ),
-      entries: parseFallbackCompoundChannelEntries(
-        source,
-        lineStarts,
-        openBraceIndex,
-        closeBraceIndex,
-      ),
-      ...channelRange,
-    });
-  }
-
-  return channels;
-};
-
-const findLastField = (
-  node: SyntaxNode,
-  fieldName: string,
-): SyntaxNode | null => {
-  let lastMatch: SyntaxNode | null = null;
+// Neighbor options may repeat. Visit them in source order so the last
+// occurrence wins without walking the same subtree once per field.
+const neighborFields = (node: SyntaxNode): Map<string, SyntaxNode> => {
+  const fields = new Map<string, SyntaxNode>();
   const visit = (current: SyntaxNode): void => {
-    for (const fieldNode of current.childrenForFieldName(fieldName)) {
-      if (!lastMatch || fieldNode.startIndex >= lastMatch.startIndex) {
-        lastMatch = fieldNode;
-      }
-    }
-
-    for (const child of current.namedChildren) {
-      visit(child);
+    for (const [index, child] of current.children.entries()) {
+      const name = current.fieldNameForChild(index);
+      if (name) fields.set(name, child);
+      if (child.childCount) visit(child);
     }
   };
 
   visit(node);
-  return lastMatch;
+  return fields;
 };
 
 const isRangeImmediatelyAfter = (
@@ -5522,18 +5120,17 @@ export const parseProtocolStatements = (
   protocolType = "",
 ): ProtocolStatement[] => {
   const statements: ProtocolStatement[] = [];
-  const nodes = protocolStatementNodesOf(blockNode);
   const childNodes = blockNode.namedChildren;
+  // Reading node.type crosses the WASM boundary on each access.
+  const childTypes = childNodes.map((child) => child.type);
   const fallbackChannelIndices = new Set<number>();
-  const compoundChannelFallbacks = collectCompoundChannelFallbacks(
-    blockNode,
-    source,
-  );
 
-  for (const statementNode of nodes) {
+  for (const [index, statementNode] of childNodes.entries()) {
+    const type = childTypes[index];
+    if (!PROTOCOL_STATEMENT_TYPES.has(type)) continue;
     const statementRange = toRange(statementNode, source);
 
-    if (statementNode.type === "local_as_statement") {
+    if (type === "local_as_statement") {
       const asnNode = statementNode.childForFieldName("asn");
       if (!isPresentNode(asnNode)) {
         pushMissingFieldIssue(
@@ -5555,7 +5152,7 @@ export const parseProtocolStatements = (
       continue;
     }
 
-    if (statementNode.type === "local_role_statement") {
+    if (type === "local_role_statement") {
       const localRole = parseLocalRoleStatement(statementNode, source);
       if (localRole) {
         statements.push(localRole);
@@ -5563,13 +5160,14 @@ export const parseProtocolStatements = (
       continue;
     }
 
-    if (statementNode.type === "neighbor_statement") {
-      const addressNode = findLastField(statementNode, "address");
-      const interfaceNode = findLastField(statementNode, "interface");
-      const asnNode = findLastField(statementNode, "asn");
-      const portNode = findLastField(statementNode, "port");
-      const peerTypeNode = findLastField(statementNode, "peer_type");
-      const onlinkNode = findLastField(statementNode, "onlink");
+    if (type === "neighbor_statement") {
+      const fields = neighborFields(statementNode);
+      const addressNode = fields.get("address") ?? null;
+      const interfaceNode = fields.get("interface") ?? null;
+      const asnNode = fields.get("asn") ?? null;
+      const portNode = fields.get("port") ?? null;
+      const peerTypeNode = fields.get("peer_type") ?? null;
+      const onlinkNode = fields.get("onlink") ?? null;
       const isRange = statementNode.children.some(
         (child) => child.type === "range",
       );
@@ -5633,10 +5231,7 @@ export const parseProtocolStatements = (
       continue;
     }
 
-    if (
-      statementNode.type === "import_statement" ||
-      statementNode.type === "export_statement"
-    ) {
+    if (type === "import_statement" || type === "export_statement") {
       if (protocolType === "pipe") {
         const pipeImportIn = parsePipeImportInStatement(statementNode, source);
         if (pipeImportIn) {
@@ -5661,11 +5256,15 @@ export const parseProtocolStatements = (
       continue;
     }
 
-    if (statementNode.type === "channel_statement") {
+    if (type === "channel_statement") {
       const channelTypeNode = statementNode.childForFieldName("channel_type");
       const channelBodyNode = statementNode.childForFieldName("body");
+      // Only the grammar keywords contribute to a compound channel name.
       const channelTypeText = isPresentNode(channelTypeNode)
-        ? textOf(channelTypeNode, source)
+        ? channelTypeNode.children
+            .filter((child) => !child.isNamed)
+            .map((child) => child.type)
+            .join("-")
         : "";
 
       statements.push({
@@ -5683,16 +5282,15 @@ export const parseProtocolStatements = (
     }
 
     if (
-      statementNode.type === "expression_statement" ||
-      statementNode.type === "accept_statement" ||
-      statementNode.type === "accept_option_statement"
+      type === "expression_statement" ||
+      type === "accept_statement" ||
+      type === "accept_option_statement"
     ) {
       const isAcceptStatement =
-        statementNode.type === "accept_statement" ||
-        statementNode.type === "accept_option_statement";
-      const hasPasswordTimeBound = isPresentNode(
-        statementNode.childForFieldName("time_bound"),
-      );
+        type === "accept_statement" || type === "accept_option_statement";
+      const hasPasswordTimeBound =
+        isAcceptStatement &&
+        isPresentNode(statementNode.childForFieldName("time_bound"));
 
       if (
         isAcceptStatement &&
@@ -5927,12 +5525,6 @@ export const parseProtocolStatements = (
         continue;
       }
 
-      const staticRoute = parseStaticRouteStatement(statementNode, source);
-      if (staticRoute) {
-        statements.push(staticRoute);
-        continue;
-      }
-
       const rpkiStatement = parseRpkiStatement(statementNode, source);
       if (rpkiStatement) {
         statements.push(rpkiStatement);
@@ -5956,8 +5548,8 @@ export const parseProtocolStatements = (
     }
 
     if (
-      maybeChannelTypeNode.type !== "identifier" ||
-      maybeChannelBodyNode.type !== "block"
+      childTypes[index] !== "identifier" ||
+      childTypes[index + 1] !== "block"
     ) {
       continue;
     }
@@ -5990,7 +5582,7 @@ export const parseProtocolStatements = (
     const currentNode = childNodes[index];
 
     if (
-      PROTOCOL_STATEMENT_TYPES.has(currentNode.type) ||
+      PROTOCOL_STATEMENT_TYPES.has(childTypes[index]) ||
       fallbackChannelIndices.has(index)
     ) {
       continue;
@@ -5999,9 +5591,8 @@ export const parseProtocolStatements = (
     let endIndex = index;
 
     while (endIndex + 1 < childNodes.length) {
-      const nextNode = childNodes[endIndex + 1];
       if (
-        PROTOCOL_STATEMENT_TYPES.has(nextNode.type) ||
+        PROTOCOL_STATEMENT_TYPES.has(childTypes[endIndex + 1]) ||
         fallbackChannelIndices.has(endIndex + 1)
       ) {
         break;
@@ -6111,29 +5702,16 @@ export const parseProtocolStatements = (
     index = endIndex;
   }
 
-  const mergedStatements = [
-    ...statements.filter((statement) => {
-      if (statement.kind !== "other" && statement.kind !== "channel") {
-        return true;
-      }
-
-      return !compoundChannelFallbacks.some((channel) =>
-        rangeContains(channel, statement),
-      );
-    }),
-    ...compoundChannelFallbacks,
-  ];
-
   const protocolMergedStatements =
     protocolType === "rpki"
-      ? mergeRpkiLocalAddressStatements(mergedStatements)
+      ? mergeRpkiLocalAddressStatements(statements)
       : protocolType === "bmp"
-        ? mergeBmpLocalAddressStatements(mergedStatements)
+        ? mergeBmpLocalAddressStatements(statements)
         : protocolType === "bfd"
           ? mergeBfdNeighborTailStatements(
-              mergeBfdAcceptHopStatements(mergedStatements),
+              mergeBfdAcceptHopStatements(statements),
             )
-          : mergedStatements;
+          : statements;
 
   return mergeNeighborTailStatements(protocolMergedStatements, issues).sort(
     (left, right) => {

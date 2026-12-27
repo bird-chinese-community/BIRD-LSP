@@ -1,0 +1,63 @@
+# BIRD 2.20.1 and 3.4.1
+router id 192.0.2.1;
+
+define CUSTOMER = 64512;
+
+function 'edge-pair'(int tag_id) -> pair
+#         ^ function
+pair value_pair;
+#  ^ type
+{
+    value_pair = (CUSTOMER, tag_id);
+    return value_pair;
+}
+
+function eligible_tag(pair value_pair) -> bool {
+    case value_pair {
+        (64512, 1..10), (64513, *): return true;
+        else: return false;
+    }
+}
+
+function tagged(bgppath path_in) -> bool {
+    rd vrf_id = 192.0.2.1:42;
+#               ^ number
+    bytestring segment = 00:11:22:33:44:55:66:77:88:99;
+#                        ^ string
+    mac endpoint = 02:00:00:00:00:01;
+#                   ^ number
+    bytestring marker = hex:01:02 ++ hex:03;
+#                        ^ string
+#                                 ^ operator
+    clist tags = -empty-.add((CUSTOMER, 10)).add((CUSTOMER, 20));
+#                  ^ constant.builtin
+#                        ^ property
+    eclist targets = (--empty--).add((rt, 64512, 42));
+    targets.add((ro, 192.0.2.42.mask(24), 1));
+#                       ^ number
+#                               ^ property
+    lclist policy_tags = ---empty---.add((64512, 1, 2));
+    if !eligible_tag('edge-pair'(5)) then return false;
+    if 64512:42 !~ [0:64512:42, 2:64512:42] then return false;
+    if path_in !~ [= * CUSTOMER+ * =] then return false;
+#              ^ operator
+#                 ^ punctuation.bracket
+#                  ^ operator
+    return (CUSTOMER, 20) ~ tags && marker = hex:010203;
+}
+
+filter transit_ok {
+    if bgp_path !~ [= * [64513, 64514] 64515..64520 ? (CUSTOMER + 1) =] then reject;
+#                          ^ number
+#                                        ^ number
+#                                                   ^ operator
+    if !tagged(bgp_path) then reject "Missing tag on ", net;
+    accept "Transit route ", net;
+}
+
+function flow_description() -> string {
+    return format(flow6 { dst 2001:db8::/32; dport 80, 443; });
+#                  ^ type
+}
+
+protocol device {}

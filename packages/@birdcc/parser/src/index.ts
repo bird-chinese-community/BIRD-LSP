@@ -178,11 +178,12 @@ export const parseBirdConfig = async (
   }
 
   try {
+    const root = tree.rootNode;
     const issues: ParseIssue[] = [];
-    collectTreeIssues(tree.rootNode, input, issues);
+    collectTreeIssues(root, input, issues);
     ensureBraceBalanceIssue(input, issues);
 
-    const declarations = parseDeclarations(tree.rootNode, input, issues);
+    const declarations = parseDeclarations(root, input, issues);
     const normalizedIssues = suppressRecoverableSyntaxIssues(issues, input);
 
     return {
@@ -192,7 +193,7 @@ export const parseBirdConfig = async (
       },
       issues: dedupeIssues(normalizedIssues),
       ...(options.includeSyntaxLayout
-        ? { syntaxLayout: collectBirdSyntaxLayout(tree.rootNode, input) }
+        ? { syntaxLayout: collectBirdSyntaxLayout(root, input) }
         : {}),
     };
   } finally {

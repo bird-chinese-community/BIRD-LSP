@@ -83,7 +83,17 @@ syntax/unbalanced-brace 1:20 Missing '}' to close block
 
 Every node carries `line`, `column`, `endLine`, and `endColumn` (1-based). Named nodes also carry ranges for their parts, such as `nameRange` and `fromTemplateRange`.
 
-Protocol declarations expose `protocolType`, `name`, `fromTemplate`, and `statements`. The parser produces typed statements for these protocol types: `aggregator`, `babel`, `bfd`, `bgp`, `bmp`, `bridge`, `device`, `direct`, `evpn`, `kernel`, `l3vpn`, `mrt`, `ospf` (including `ospf v2` and `ospf v3`), `perf`, `pipe`, `radv`, `rip` (including `rip ng`), `rpki`, and `static`. Channel blocks produce `channel` statements with typed entries. Their `channelType` is `ipv4`, `ipv6`, `ipv4-mpls`, `ipv6-mpls`, `vpn4`, `vpn6`, `vpn4-mpls`, `vpn6-mpls`, `roa4`, `roa6`, `ipv6-sadr`, `flow4`, `flow6`, `mpls`, or `unknown` for other channel types such as `ipv4 multicast`. Space-separated forms such as `ipv6 sadr` map to the hyphenated names. A statement the parser does not model has kind `"other"` and keeps its source text.
+Protocol declarations expose `protocolType`, `name`, `fromTemplate`, and `statements`. The parser produces typed statements for `aggregator`, `babel`, `bfd`, `bgp`, `bmp`, `bridge`, `device`, `direct`, `evpn`, `kernel`, `l3vpn`, `mrt`, `ospf` (including `ospf v2` and `ospf v3`), `perf`, `pipe`, `radv`, `rip` (including `rip ng`), `rpki`, and `static`. A statement the parser does not model has kind `"other"` and keeps its source text.
+
+Channel blocks produce `channel` statements with typed entries for tables, import and export policies, and protocol options. The `channelType` field uses hyphens between keywords, so `vpn6 multicast` becomes `vpn6-multicast`.
+
+| Channel family      | Values of `channelType`                                                |
+| ------------------- | ---------------------------------------------------------------------- |
+| IP and VPN          | `ipv4`, `ipv6`, `vpn4`, `vpn6`, `ipv6-sadr`                            |
+| Multicast           | `ipv4-multicast`, `ipv6-multicast`, `vpn4-multicast`, `vpn6-multicast` |
+| MPLS                | `mpls`, `ipv4-mpls`, `ipv6-mpls`, `vpn4-mpls`, `vpn6-mpls`             |
+| Other families      | `roa4`, `roa6`, `aspa`, `flow4`, `flow6`, `eth`, `evpn`, `neighbors`   |
+| Unrecognized family | `unknown`                                                              |
 
 Filter and function declarations expose `statements` (`if`, `accept`, `reject`, `return`, `case`, `print`, `unset`, `assignment`, `expression`, `other`), plus the IP and prefix `literals`, `~` `matches`, and function `calls` found in the body. Function declarations add `returnStatements`.
 
@@ -99,23 +109,69 @@ Filter and function declarations expose `statements` (`if`, `accept`, `reject`, 
 
 `parseBirdConfig` does not throw when the runtime fails to load. It returns an empty `program` with one `parser/runtime-error` issue.
 
+## Editor queries
+
+The package exports `queries/{highlights,brackets,indents,outline,textobjects}.scm` for the `bird` grammar. Resolve a query as a text file in Node.js.
+
+```js
+import { readFile } from "node:fs/promises";
+
+const url = import.meta.resolve("@birdcc/parser/queries/highlights.scm");
+const highlights = await readFile(new URL(url), "utf8");
+```
+
+Tree-sitter selects BIRD for `.bird`, `.bird2`, `.bird3`, `.bird6`, `bird.conf`, `bird2.conf`, `bird3.conf` and `bird6.conf`. For another filename, select the `source.bird` scope explicitly. This association applies to Tree-sitter clients. The language server has its own file detection settings.
+
+The queries use syntax nodes and fields from this GPL-3.0-only parser. The [TextMate grammar](https://github.com/bird-chinese-community/BIRD-tm-language-grammar) maintains its own MPL-2.0 rules. The table maps the main scope families to editor captures.
+
+| TextMate scope family                                            | Tree-sitter captures                                                      |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `comment.*`, `string.quoted.*`                                   | `@comment`, `@string`                                                     |
+| `constant.numeric.*`                                             | `@number` for numbers, addresses, ranges and prefixes                     |
+| `constant.language.*`                                            | `@boolean`, `@constant.builtin`, `@constant`                              |
+| `entity.name.type.protocol`, `storage.type`                      | `@type` for protocols, variants, channels, tables and parameter types     |
+| `entity.name.function.protocol`, `entity.name.function.template` | `@module` for declarations and template references                        |
+| `entity.name.function.*`, `support.function.builtin`             | `@function` for filters, definitions and calls                            |
+| `keyword.control.*`, `keyword.operator.*`, `punctuation.*`       | `@keyword`, `@operator`, `@punctuation.bracket`, `@punctuation.delimiter` |
+| `variable.other.*`, `support.variable.*`                         | `@variable`, `@variable.parameter`, `@attribute`, `@property`             |
+
+The outline includes anonymous protocols by type. Function and filter bodies use the function text object. Protocols and templates use the class text object.
+
+In filters, the queries highlight route distinguishers and MAC addresses as numbers, byte strings as strings, and empty paths and community lists as built-in constants. BGP path masks expose their operators, ranges and nested ASN sets. The queries distinguish a `prefix set` declaration from the Direct protocol's `prefix` switch and the `evpn_esi` route attribute from the `net.evpn_esi` property.
+
+FlowSpec values in static routes, assignments, return statements and function arguments expose their address family and components. For example, `proto` names a component in `flow4 { proto 6; }` and a route attribute in a filter condition. A `flow4` or `flow6` channel keeps its import and export policies.
+
+At the top level, use `flow4 table flowtab4;` to declare a table. A standalone `flow4 { ... };` block produces a syntax error.
+
+Some protocol phrases still parse as `phrase_clause` or `generic_clause` and keep the default variable style. The queries only highlight standalone operators in recovery tokens. CLI commands still lack dedicated captures. [BIRD-tm-language-grammar issue 25](https://github.com/bird-chinese-community/BIRD-tm-language-grammar/issues/25) tracks Zed packaging and remaining coverage.
+
+After generating the grammar, run `pnpm --filter @birdcc/parser exec tree-sitter test` for native highlight assertions and `pnpm --filter @birdcc/parser test` for the queries against the packaged WASM.
+
+### Preview in Zed
+
+From a Git checkout of BIRD-LSP, run `pnpm --filter @birdcc/parser preview:zed`. The command prints the path of a new Zed user data directory under `.tmp/` at the repository root. On Linux, open a configuration in that profile with `zed --user-data-dir "<printed path>" path/to/bird.conf`.
+
+The preview copies the checked-in WASM and queries into the profile. It maps `@module` to `@label` and `@attribute` to `@variable.special` for [Zed themes](https://zed.dev/docs/extensions/languages). Run the command again after changing either file set. Close the Zed window before removing its preview directory.
+
+The preview provides editor queries and comment toggling. [Issue 25](https://github.com/bird-chinese-community/BIRD-tm-language-grammar/issues/25) tracks the language server adapter and registry installation.
+
 ## Grammar and WASM
 
 The grammar source is [`grammar.js`](https://github.com/bird-chinese-community/BIRD-LSP/blob/main/packages/@birdcc/parser/grammar.js) (Tree-sitter language name `bird`). The compiled grammar, `src/tree-sitter-birdcc.wasm`, is committed to the repository. `pnpm build` compiles the TypeScript and copies this file to `dist/`; it does not regenerate the grammar. Changes that do not touch `grammar.js` need neither the Tree-sitter CLI nor Emscripten.
 
-After you edit `grammar.js`, regenerate both artifacts from the repository root:
+After you edit `grammar.js`, rebuild the packaged WASM from the repository root:
 
 ```bash
-pnpm --filter @birdcc/parser build:grammar
 pnpm --filter @birdcc/parser build:wasm
 ```
 
-- `build:grammar` runs `tree-sitter generate` with the pinned `tree-sitter-cli` and writes `src/parser.c`, `src/grammar.json`, `src/node-types.json`, and `src/tree_sitter/*.h`. Git ignores these files. The script then formats the package with oxfmt and copies the WASM file to `dist/`.
-- `build:wasm` runs `tree-sitter build --wasm` on the generated sources, moves the result to `src/tree-sitter-birdcc.wasm`, and copies it to `dist/`. It requires Emscripten (`emcc`), Docker, or Podman. Without `emcc` on `PATH`, the Tree-sitter CLI runs Emscripten in a Docker or Podman container.
+`build:wasm` generates the parser in a temporary directory and uses `scripts/wasm-parser.c` to compile the lexer for size. It runs `tree-sitter build --wasm`, moves the result to `src/tree-sitter-birdcc.wasm`, and copies it to `dist/`. The CLI uses Emscripten (`emcc`) on `PATH` or runs it in Docker or Podman.
+
+For native Tree-sitter tests, run `pnpm --filter @birdcc/parser build:grammar` first. This generates `src/parser.c`, `src/grammar.json`, `src/node-types.json`, and `src/tree_sitter/*.h` with the pinned `tree-sitter-cli`. Git ignores these files. The script also formats the package with oxfmt and copies the current WASM to `dist/`.
 
 Commit the regenerated `src/tree-sitter-birdcc.wasm` together with `grammar.js`.
 
-To compile the WASM file on another machine over SSH, run `build:grammar` locally first, then:
+To generate and compile the parser on another machine over SSH, run:
 
 ```bash
 pnpm build:parser-wasm:remote --host <ssh-host>
@@ -124,7 +180,7 @@ pnpm build:parser-wasm:remote --host <ssh-host>
 The script ([`tools/build-parser-wasm-remote.mjs`](https://github.com/bird-chinese-community/BIRD-LSP/blob/main/tools/build-parser-wasm-remote.mjs)) does the following:
 
 1. Checks that `rsync` exists locally, and that `rsync` and `corepack` exist on the remote host.
-2. Copies the working tree to the remote directory with `rsync --delete`, excluding `.git/`, `node_modules/`, `.turbo/`, `.tmp/`, and `dist/`. The generated sources from `build:grammar` are part of this copy.
+2. Copies the working tree to the remote directory with `rsync --delete`, excluding `.git/`, `node_modules/`, `.turbo/`, `.tmp/`, and `dist/`.
 3. Runs `corepack enable`, `corepack pnpm install --frozen-lockfile`, and `corepack pnpm --filter @birdcc/parser build:wasm` on the remote host. The remote host needs `emcc`, Docker, or Podman.
 4. Copies `src/tree-sitter-birdcc.wasm` back.
 
@@ -144,7 +200,7 @@ Use `--remote-dir <path>` to choose the remote working directory, and `--help` t
 
 The package also exports the types of all 14 declarations and of a subset of the protocol statements, channel entries, and filter statements, for example `ProtocolStatement`, `ChannelStatement`, `NeighborStatement`, and `FilterBodyStatement`. See [`src/index.ts`](https://github.com/bird-chinese-community/BIRD-LSP/blob/main/packages/@birdcc/parser/src/index.ts) for the full list.
 
-`findNetworkLiteralAt(input, { line, character })` accepts a zero-based LSP position and returns the IP or number token at that position as `{ kind: "ip" | "number", value, range }`, or `null`. It parses once with Tree-sitter and excludes comments and strings. `range` uses the same one-based coordinates as declarations.
+`findNetworkLiteralAt(input, { line, character })` accepts a zero-based LSP position and returns the IP or number token at that position as `{ kind: "ip" | "number", value, range }`, or `null`. It excludes comments, strings, byte strings, MAC addresses and route distinguishers. For example, the IPv4 component of `192.0.2.1:42` belongs to a route distinguisher. `range` uses the same one-based coordinates as declarations.
 
 ## See also
 

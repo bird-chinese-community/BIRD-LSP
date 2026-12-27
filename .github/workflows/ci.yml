@@ -82,6 +82,8 @@ jobs:
       - run: pnpm --filter @birdcc/parser run build:grammar
       - name: Verify tracked files unchanged after grammar generation
         run: git diff --exit-code
+      - name: Check native Tree-sitter highlights
+        run: pnpm --filter @birdcc/parser exec tree-sitter test
       - run: pnpm --filter @birdcc/parser run lint
       - run: pnpm --filter @birdcc/parser run test
       - run: pnpm --filter @birdcc/parser run build

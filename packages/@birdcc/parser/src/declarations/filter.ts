@@ -403,26 +403,22 @@ const collectLiteralsAndMatches = (
         continue;
       }
 
-      const currentText = textOf(current, source);
-      const currentRange = toRange(current, source);
+      const type = current.type;
 
-      if (current.type === "ip_literal" && isStrictIpLiteral(currentText)) {
-        literals.push({
-          kind: "ip",
-          value: currentText,
-          ...currentRange,
-        });
+      if (type === "ip_literal" || type === "prefix_literal") {
+        const value = textOf(current, source);
+        if (type === "prefix_literal" || isStrictIpLiteral(value)) {
+          literals.push({
+            kind: type === "ip_literal" ? "ip" : "prefix",
+            value,
+            ...toRange(current, source),
+          });
+        }
+        continue;
       }
 
-      if (current.type === "prefix_literal") {
-        literals.push({
-          kind: "prefix",
-          value: currentText,
-          ...currentRange,
-        });
-      }
-
-      if (current.type === "number" || current.type === "raw_token") {
+      if (type === "number" || type === "raw_token") {
+        const currentText = textOf(current, source);
         const ownSuffix = extractPrefixSuffix(currentText);
         if (ownSuffix) {
           const ipPart = currentText.slice(0, currentText.indexOf("/"));
@@ -430,17 +426,17 @@ const collectLiteralsAndMatches = (
             literals.push({
               kind: "prefix",
               value: `${ipPart}${ownSuffix}`,
-              ...currentRange,
+              ...toRange(current, source),
             });
           }
-        } else {
+        } else if (isIpLike(currentText)) {
           const nextNode = namedChildren[index + 1];
           const nextText = nextNode ? textOf(nextNode, source) : "";
           const nextSuffix = nextNode ? extractPrefixSuffix(nextText) : null;
 
-          if (nextSuffix && isIpLike(currentText)) {
+          if (nextSuffix) {
             const mergedRange = mergeRanges(
-              currentRange,
+              toRange(current, source),
               toRange(nextNode, source),
             );
             literals.push({
@@ -448,25 +444,25 @@ const collectLiteralsAndMatches = (
               value: `${currentText}${nextSuffix}`,
               ...mergedRange,
             });
-          } else if (isIpLike(currentText)) {
+          } else {
             literals.push({
               kind: "ip",
               value: currentText,
-              ...currentRange,
+              ...toRange(current, source),
             });
           }
         }
       }
 
-      if (current.type === "binary_expression") {
+      if (type === "binary_expression") {
         const operatorNode = current.childForFieldName("operator");
-        const leftNode = current.childForFieldName("left");
-        const rightNode = current.childForFieldName("right");
 
         if (
           isPresentNode(operatorNode) &&
           textOf(operatorNode, source) === "~"
         ) {
+          const leftNode = current.childForFieldName("left");
+          const rightNode = current.childForFieldName("right");
           matches.push({
             operator: "~",
             left: isPresentNode(leftNode) ? textOf(leftNode, source) : "",
@@ -476,11 +472,14 @@ const collectLiteralsAndMatches = (
         }
       }
 
-      if (current.type === "function_call") {
-        pushTextCall(textOf(current, source), currentRange);
+      if (type === "function_call") {
+        pushTextCall(textOf(current, source), toRange(current, source));
       }
 
-      if (currentText.trim() === "~") {
+      if (
+        source[current.startIndex] === "~" &&
+        textOf(current, source).trim() === "~"
+      ) {
         const leftNode = namedChildren[index - 1];
         const immediateRightNode = namedChildren[index + 1];
 
@@ -504,7 +503,7 @@ const collectLiteralsAndMatches = (
           operator: "~",
           left: leftText,
           right: rightText,
-          ...currentRange,
+          ...toRange(current, source),
         });
       }
 

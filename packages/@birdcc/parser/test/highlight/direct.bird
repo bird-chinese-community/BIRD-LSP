@@ -1,0 +1,27 @@
+# BIRD 2.20.1 and 3.4.1
+router id 192.0.2.1;
+
+protocol device {}
+
+protocol direct local_routes {
+    ipv4;
+    host yes;
+#   ^ keyword
+#        ^ boolean
+    prefix no;
+#   ^ keyword
+#          ^ boolean
+}
+
+protocol bgp edge {
+    local as 64512;
+    neighbor 192.0.2.2 as 64513;
+    ipv4 {
+        ignore otc off;
+#       ^ keyword
+#              ^ keyword
+#                  ^ boolean
+        import all;
+        export none;
+    };
+}

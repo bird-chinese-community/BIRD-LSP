@@ -284,6 +284,7 @@ const collectFallbackMplsDomainDeclarations = (
   source: string,
   declarations: BirdDeclaration[],
 ): MplsDomainDeclaration[] => {
+  if (!/\bdomain\b/i.test(source)) return [];
   const existingDomains = new Set(
     declarations
       .filter(
@@ -380,6 +381,7 @@ const collectFallbackAttributeDeclarations = (
   source: string,
   declarations: BirdDeclaration[],
 ): AttributeDeclaration[] => {
+  if (!/\battribute\b/i.test(source)) return [];
   const existingAttributes = new Set(
     declarations
       .filter((item): item is AttributeDeclaration => item.kind === "attribute")
@@ -442,6 +444,7 @@ const collectFallbackTableDeclarations = (
   source: string,
   declarations: BirdDeclaration[],
 ): TableDeclaration[] => {
+  if (!/\bsadr\b/i.test(source)) return [];
   const existingTables = new Set(
     declarations
       .filter((item): item is TableDeclaration => item.kind === "table")
@@ -495,6 +498,7 @@ const collectTableBlockDeclarations = (
   source: string,
   declarations: BirdDeclaration[],
 ): TableDeclaration[] => {
+  if (!/table/i.test(source)) return [];
   const tableDeclarations = declarations.filter(
     (item): item is TableDeclaration => item.kind === "table",
   );
@@ -641,39 +645,40 @@ export const parseDeclarations = (
   const declarations: BirdDeclaration[] = [];
 
   for (const child of rootNode.namedChildren) {
-    if (child.type === "include_declaration") {
+    const type = child.type;
+    if (type === "include_declaration") {
       declarations.push(parseIncludeDeclaration(child, source, issues));
       continue;
     }
 
-    if (child.type === "define_declaration") {
+    if (type === "define_declaration") {
       declarations.push(parseDefineDeclaration(child, source, issues));
       continue;
     }
 
-    if (child.type === "router_id_declaration") {
+    if (type === "router_id_declaration") {
       declarations.push(parseRouterIdDeclaration(child, source, issues));
       continue;
     }
 
-    if (child.type === "attribute_declaration") {
+    if (type === "attribute_declaration") {
       declarations.push(parseAttributeDeclaration(child, source, issues));
       continue;
     }
 
-    if (child.type === "table_declaration") {
+    if (type === "table_declaration") {
       declarations.push(parseTableDeclaration(child, source, issues));
       continue;
     }
 
-    if (child.type === "mpls_domain_declaration") {
+    if (type === "mpls_domain_declaration") {
       declarations.push(parseMplsDomainDeclaration(child, source, issues));
       continue;
     }
 
     if (
-      child.type === "timeformat_statement" ||
-      child.type === "timeformat_iso_statement"
+      type === "timeformat_statement" ||
+      type === "timeformat_iso_statement"
     ) {
       const timeformat = parseTimeformatFromStatement(child, source, issues);
       if (timeformat) {
@@ -682,7 +687,7 @@ export const parseDeclarations = (
       continue;
     }
 
-    if (child.type === "watchdog_statement") {
+    if (type === "watchdog_statement") {
       const watchdog = parseWatchdogFromStatement(child, source, issues);
       if (watchdog) {
         declarations.push(watchdog);
@@ -690,27 +695,27 @@ export const parseDeclarations = (
       continue;
     }
 
-    if (child.type === "protocol_declaration") {
+    if (type === "protocol_declaration") {
       declarations.push(parseProtocolDeclaration(child, source, issues));
       continue;
     }
 
-    if (child.type === "template_declaration") {
+    if (type === "template_declaration") {
       declarations.push(parseTemplateDeclaration(child, source, issues));
       continue;
     }
 
-    if (child.type === "filter_declaration") {
+    if (type === "filter_declaration") {
       declarations.push(parseFilterDeclaration(child, source, issues));
       continue;
     }
 
-    if (child.type === "function_declaration") {
+    if (type === "function_declaration") {
       declarations.push(parseFunctionDeclaration(child, source, issues));
       continue;
     }
 
-    if (child.type === "top_level_statement") {
+    if (type === "top_level_statement") {
       const routerFromTopLevel = parseRouterIdFromStatement(
         child,
         source,

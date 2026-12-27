@@ -1,0 +1,64 @@
+# BIRD 2.20.1 and 3.4.1
+router id 192.0.2.1;
+
+function select_port(int code_in) -> bool {
+    case code_in {
+        80, 443: return true;
+#                ^ keyword
+        else: return false;
+#       ^ keyword
+#                ^ keyword
+    }
+}
+
+function match_policy() -> bool {
+    prefix set destinations;
+#   ^ type
+#          ^ type
+    prefix packet;
+    destinations = [ 192.0.2.0/24+ ];
+    packet = flow4 { dst 192.0.2.0/24; proto 6; dport 80, 443; };
+#            ^ type
+#                    ^ keyword
+#                                      ^ keyword
+    return packet.dst ~ destinations;
+#                 ^ property
+}
+
+function ipv6_flow() -> string {
+    return format(flow6 {
+        dst 2001:db8::/32 offset 8;
+#                         ^ keyword
+        next header 6;
+#       ^ keyword
+#            ^ keyword
+        dport 80, 443;
+#       ^ keyword
+        tcp flags 0x03/0x0f;
+#           ^ keyword
+        fragment is_fragment || !first_fragment;
+#                ^ constant.builtin
+    });
+}
+
+function select_flow() -> prefix {
+    return flow6 { dst 2001:db8::/32; dport 80, 443; };
+#          ^ type
+#                  ^ keyword
+}
+
+flow4 table flowtab4;
+
+protocol static flowstat4 {
+    flow4;
+#   ^ type
+    route flow4 {
+#   ^ keyword
+#         ^ type
+        dst 192.0.2.0/24;
+        proto 6;
+        dport 80, 443;
+    };
+}
+
+protocol device {}
