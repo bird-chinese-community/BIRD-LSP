@@ -1,3 +1,15 @@
+## @birdcc/intel@1.1.1
+
+### Read verified DN42 releases during updates
+
+Open cached IP and ASN data while another editor downloads a release. Refreshes repair damaged files and pick up changes to the ASN index even when release metadata stays the same.
+
+PR: https://github.com/bird-chinese-community/BIRD-LSP/pull/258
+
+### Refresh ASN intelligence data
+
+Update the bundled ASN database from its configured public sources.
+
 ## @birdcc/intel@1.1.0
 
 ### Add optional DN42 IP and ASN intelligence

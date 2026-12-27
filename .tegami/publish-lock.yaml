@@ -1,73 +1,60 @@
 core:changelogs:
-  - content: "---\npackages:\n  \"@birdcc/parser\":\n    type: minor\n  \"@birdcc/core\":\n    type: patch\n  \"@birdcc/intel\":\n    type: minor\n  \"@birdcc/lsp\":\n    type: minor\n  \"@birdcc/vscode\":\n    type: minor\n---\n\n## Add optional DN42 IP and ASN intelligence\n\nAdd user-enabled DN42 IP and ASN hover with English location names, prefix-scoped service and DNS observations, and registry-derived origin policy. VS Code shows the hover as a property sheet with theme-colored result icons; other clients receive the same layout in Markdown. Use DN42-IPDB-SDK to download and verify the database bundle in the background through the proxy environment variables, retain loaded data on update failure, and check for updates daily while enabled.\n\nPR: https://github.com/bird-chinese-community/BIRD-LSP/pull/254\n"
-    filename: dn42-ipdb.md
+  - content: "---\npackages:\n  \"@birdcc/intel\":\n    type: patch\n---\n\n## Read verified DN42 releases during updates\n\nOpen cached IP and ASN data while another editor downloads a release. Refreshes repair damaged files and pick up changes to the ASN index even when release metadata stays the same.\n\nPR: https://github.com/bird-chinese-community/BIRD-LSP/pull/258\n"
+    filename: dn42-release-cache.md
     v: 0.0.0
-  - content: "---\npackages:\n  \"@birdcc/parser\":\n    type: patch\n  \"@birdcc/core\":\n    type: patch\n  \"@birdcc/linter\":\n    type: patch\n  \"@birdcc/formatter\":\n    type: patch\n  \"@birdcc/dprint-plugin-bird\":\n    type: patch\n  \"@birdcc/intel\":\n    type: patch\n  \"@birdcc/lsp\":\n    type: patch\n  \"@birdcc/cli\":\n    type: patch\n  \"@birdcc/vscode\":\n    type: patch\n  bird2-extension-pack:\n    type: patch\n---\n\n## Document current package behavior\n\nDescribe each package from its current sources: CLI commands, options, exit codes, and JSON output; the lint rule catalog with default severities; formatter engines and options; language server capabilities and settings; and the VS Code extension's settings, commands, and snippets.\n\nPR: https://github.com/bird-chinese-community/BIRD-LSP/pull/250\n"
-    filename: package-readmes.md
+  - content: "---\npackages:\n  \"@birdcc/intel\":\n    type: patch\n---\n\n## Refresh ASN intelligence data\n\nUpdate the bundled ASN database from its configured public sources.\n"
+    filename: weekly-intel-database.md
     v: 0.0.0
-  - content: "---\npackages:\n  \"@birdcc/vscode\":\n    type: patch\n---\n\n## Name the extension BIRD2 LSP\n\nShow `BIRD2 LSP` as the extension name in the Extensions view, the Settings editor, and the Output channel.\n\nPR: https://github.com/bird-chinese-community/BIRD-LSP/pull/250\n"
-    filename: extension-display-name.md
+  - content: "---\npackages:\n  \"@birdcc/parser\":\n    type: patch\n---\n\n## Keep import and export policies on BGP channels\n\nThe parser recognizes IPv4, IPv6, VPNv4 and VPNv6 multicast channels. It keeps the policies on MPLS channels and ignores channel examples inside strings and comments. Ethernet, EVPN, ASPA and neighbor discovery channels now have distinct types.\n\nIssue: https://github.com/bird-chinese-community/BIRD-tm-language-grammar/issues/25\n\nPR: https://github.com/bird-chinese-community/BIRD-LSP/pull/260\n"
+    filename: parser-channel-policies.md
+    v: 0.0.0
+  - content: "---\npackages:\n  \"@birdcc/parser\":\n    type: minor\n---\n\n## Use Tree-sitter queries in BIRD editors\n\nLoad syntax highlighting, bracket matching, indentation, outline and text object queries from `@birdcc/parser/queries/*.scm`. Filter conditions now expose members such as `bgp_path.len`. Tree-sitter selects BIRD-specific filenames and extensions. Select `source.bird` explicitly for other `.conf` files.\n\nIssue: https://github.com/bird-chinese-community/BIRD-tm-language-grammar/issues/25\n\nPR: https://github.com/bird-chinese-community/BIRD-LSP/pull/260\n"
+    filename: parser-editor-queries.md
+    v: 0.0.0
+  - content: "---\npackages:\n  \"@birdcc/parser\":\n    type: patch\n---\n\n## Parse BIRD filter literals and chained calls\n\nThe parser handles BGP path masks, community tuples, method chains and FlowSpec expressions. It groups logical operators from left to right and recognizes `!~` and `++`. IP and ASN lookups skip route distinguishers, MAC addresses and byte strings.\n\nIssue: https://github.com/bird-chinese-community/BIRD-tm-language-grammar/issues/25\n\nPR: https://github.com/bird-chinese-community/BIRD-LSP/pull/260\n"
+    filename: parser-filter-literals.md
     v: 0.0.0
 core:packages:
   - id: npm:bird-lsp
     updated: false
-  - changelogIds:
-      - dn42-ipdb.md
-      - package-readmes.md
-    id: npm:@birdcc/core
+  - id: npm:@birdcc/cli
+    updated: true
+  - id: npm:@birdcc/core
+    updated: true
+  - id: npm:@birdcc/dprint-plugin-bird
+    updated: true
+  - id: npm:@birdcc/formatter
     updated: true
   - changelogIds:
-      - package-readmes.md
-    id: npm:@birdcc/cli
-    updated: true
-  - changelogIds:
-      - package-readmes.md
-    id: npm:@birdcc/dprint-plugin-bird
-    updated: true
-  - changelogIds:
-      - package-readmes.md
-    id: npm:@birdcc/formatter
-    updated: true
-  - changelogIds:
-      - dn42-ipdb.md
-      - package-readmes.md
+      - dn42-release-cache.md
+      - weekly-intel-database.md
     id: npm:@birdcc/intel
     updated: true
-  - changelogIds:
-      - package-readmes.md
-    id: npm:@birdcc/linter
+  - id: npm:@birdcc/linter
     updated: true
   - changelogIds:
-      - dn42-ipdb.md
-      - package-readmes.md
-    id: npm:@birdcc/lsp
-    updated: true
-  - changelogIds:
-      - dn42-ipdb.md
-      - package-readmes.md
+      - parser-channel-policies.md
+      - parser-editor-queries.md
+      - parser-filter-literals.md
     id: npm:@birdcc/parser
     updated: true
-  - changelogIds:
-      - dn42-ipdb.md
-      - extension-display-name.md
-      - package-readmes.md
-    id: npm:@birdcc/vscode
+  - id: npm:@birdcc/lsp
     updated: true
-  - changelogIds:
-      - package-readmes.md
-    id: npm:bird2-extension-pack
+  - id: npm:@birdcc/vscode
     updated: true
+  - id: npm:bird2-extension-pack
+    updated: false
   - id: cargo:dprint-plugin-bird
     updated: true
 npm:packages:
   - id: npm:bird-lsp
-  - id: npm:@birdcc/core
   - id: npm:@birdcc/cli
+  - id: npm:@birdcc/core
   - id: npm:@birdcc/dprint-plugin-bird
   - id: npm:@birdcc/formatter
   - id: npm:@birdcc/intel
   - id: npm:@birdcc/linter
-  - id: npm:@birdcc/lsp
   - id: npm:@birdcc/parser
+  - id: npm:@birdcc/lsp
   - id: npm:@birdcc/vscode
   - id: npm:bird2-extension-pack

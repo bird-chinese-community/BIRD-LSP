@@ -1,3 +1,29 @@
+## @birdcc/parser@1.2.0
+
+### Keep import and export policies on BGP channels
+
+The parser recognizes IPv4, IPv6, VPNv4 and VPNv6 multicast channels. It keeps the policies on MPLS channels and ignores channel examples inside strings and comments. Ethernet, EVPN, ASPA and neighbor discovery channels now have distinct types.
+
+Issue: https://github.com/bird-chinese-community/BIRD-tm-language-grammar/issues/25
+
+PR: https://github.com/bird-chinese-community/BIRD-LSP/pull/260
+
+### Use Tree-sitter queries in BIRD editors
+
+Load syntax highlighting, bracket matching, indentation, outline and text object queries from `@birdcc/parser/queries/*.scm`. Filter conditions now expose members such as `bgp_path.len`. Tree-sitter selects BIRD-specific filenames and extensions. Select `source.bird` explicitly for other `.conf` files.
+
+Issue: https://github.com/bird-chinese-community/BIRD-tm-language-grammar/issues/25
+
+PR: https://github.com/bird-chinese-community/BIRD-LSP/pull/260
+
+### Parse BIRD filter literals and chained calls
+
+The parser handles BGP path masks, community tuples, method chains and FlowSpec expressions. It groups logical operators from left to right and recognizes `!~` and `++`. IP and ASN lookups skip route distinguishers, MAC addresses and byte strings.
+
+Issue: https://github.com/bird-chinese-community/BIRD-tm-language-grammar/issues/25
+
+PR: https://github.com/bird-chinese-community/BIRD-LSP/pull/260
+
 ## @birdcc/parser@1.1.0
 
 ### Add optional DN42 IP and ASN intelligence
