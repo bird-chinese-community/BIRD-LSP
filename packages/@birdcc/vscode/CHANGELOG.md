@@ -1,3 +1,17 @@
+## @birdcc/vscode@1.1.1
+
+### Reuse verified data for DN42 hover
+
+Repeated IPv4 and IPv6 lookups now reuse cached results. You can keep using DN42 hover while another editor downloads an update. The next refresh repairs damaged files.
+
+PR: https://github.com/bird-chinese-community/BIRD-LSP/pull/258
+
+### Recognize more BIRD filter and channel syntax
+
+The language server now parses BGP path masks, chained method calls and FlowSpec expressions. It keeps import and export policies on their channels and skips MAC addresses, byte strings and route distinguishers when looking up IP addresses.
+
+PR: https://github.com/bird-chinese-community/BIRD-LSP/pull/260
+
 ## @birdcc/vscode@1.1.0
 
 ### Add optional DN42 IP and ASN intelligence
