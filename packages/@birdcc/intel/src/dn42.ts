@@ -1,21 +1,25 @@
-import { readFile } from "node:fs/promises";
 import { isIP } from "node:net";
-import { join } from "node:path";
-import { isDeepStrictEqual } from "node:util";
+import { basename } from "node:path";
 import {
   downloadRelease,
+  isDn42IpdbError,
   openCachedBundle,
   type AsnInfo,
   type Bundle,
   type Dn42Metadata,
 } from "@birdcc/dn42-ipdb";
+import {
+  canReuseRelease,
+  pointerStamp,
+  type LoadedRelease,
+} from "./dn42-cache.js";
 
 const CHECK_INTERVAL = 24 * 60 * 60 * 1000;
 const RETRY_INTERVAL = 60 * 60 * 1000;
-// Another process holds the cache lock for the whole download.
-const LOCK_RETRY_INTERVAL = 2_000;
-// The SDK applies one deadline to the whole release (about 12 MB).
+// Covers the writer lock and all seven artifacts.
 const DOWNLOAD_TIMEOUT = 10 * 60 * 1000;
+const ADDRESS_LIMIT = 128;
+const METADATA_LIMIT = 64 * 1024;
 
 export interface Dn42IpInfo {
   ip: string;
@@ -34,6 +38,15 @@ export interface Dn42IpInfo {
 }
 
 export type Dn42AsnInfo = AsnInfo;
+
+// Store the JSON metadata separately so callers can edit their own copy.
+type CachedAddress = Omit<Dn42IpInfo, "dn42"> & { dn42?: string };
+
+interface Reader {
+  bundle: Bundle;
+  release: LoadedRelease;
+  addresses: Map<string, CachedAddress | null>;
+}
 
 export interface Dn42IntelOptions {
   cacheDir: string;
@@ -55,7 +68,7 @@ export function createDn42Intel(options: Dn42IntelOptions): Dn42Intel {
   let enabled = false;
   let disposed = false;
   let generation = 0;
-  let bundle: Bundle | undefined;
+  let reader: Reader | undefined;
   let controller: AbortController | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let inFlight: Promise<void> | undefined;
@@ -74,26 +87,17 @@ export function createDn42Intel(options: Dn42IntelOptions): Dn42Intel {
     timer.unref();
   };
 
-  async function loadCache(version: number): Promise<void> {
-    const loaded = await openCachedBundle(options.cacheDir);
+  function activate(
+    version: number,
+    bundle: Bundle,
+    release: LoadedRelease,
+  ): void {
     if (!active(version)) {
-      loaded.close();
+      bundle.close();
       return;
     }
-    bundle?.close();
-    bundle = loaded;
-  }
-
-  // Another process sharing the cache may have activated a newer release.
-  async function isLoaded(directory: string): Promise<boolean> {
-    if (!bundle) return false;
-    const metadata = await readFile(join(directory, "metadata.json"), "utf8")
-      .then((text): unknown => JSON.parse(text))
-      .catch((error: NodeJS.ErrnoException) => {
-        if (error.code === "ENOENT") return undefined;
-        throw error;
-      });
-    return isDeepStrictEqual(metadata, bundle.releaseMetadata());
+    reader?.bundle.close();
+    reader = { bundle, release, addresses: new Map() };
   }
 
   function refresh(): Promise<void> {
@@ -110,41 +114,54 @@ export function createDn42Intel(options: Dn42IntelOptions): Dn42Intel {
       try {
         await previous;
         request.signal.throwIfAborted();
-        if (!bundle) {
+        if (!reader) {
           try {
-            await loadCache(version);
+            const stamp = await pointerStamp(options.cacheDir);
+            activate(version, await openCachedBundle(options.cacheDir), {
+              stamp,
+            });
           } catch (error) {
-            const failure = error as NodeJS.ErrnoException;
-            if (failure.code === "ELOCKED") throw error;
-            if (failure.code !== "ENOENT" && active(version))
+            if (
+              active(version) &&
+              !isDn42IpdbError(error, "DN42_CACHE_MISSING")
+            )
               report(
-                new Error(`Opening DN42 cache failed: ${failure.message}`, {
-                  cause: error,
-                }),
+                new Error(
+                  `Opening DN42 cache failed: ${error instanceof Error ? error.message : String(error)}`,
+                  {
+                    cause: error,
+                  },
+                ),
               );
           }
         }
         request.signal.throwIfAborted();
-        const result = await downloadRelease({
-          cacheDir: options.cacheDir,
-          baseURL: options.baseUrl,
-          signal: request.signal,
-          timeoutMs: DOWNLOAD_TIMEOUT,
-        });
-        request.signal.throwIfAborted();
+        const signal = AbortSignal.any([
+          request.signal,
+          AbortSignal.timeout(DOWNLOAD_TIMEOUT),
+        ]);
         if (
-          active(version) &&
-          (result.changed || !(await isLoaded(result.directory)))
-        )
-          await loadCache(version);
-        failures = 0;
+          !reader ||
+          !(await canReuseRelease(
+            options.cacheDir,
+            options.baseUrl,
+            reader.release,
+            signal,
+          ))
+        ) {
+          const { bundle, directory } = await downloadRelease({
+            cacheDir: options.cacheDir,
+            baseURL: options.baseUrl,
+            signal,
+            timeoutMs: DOWNLOAD_TIMEOUT,
+          });
+          // A different writer can replace the pointer before we resume here.
+          activate(version, bundle, { version: basename(directory) });
+        }
+        if (active(version)) failures = 0;
       } catch (error) {
         request.abort();
         if (active(version)) {
-          if ((error as NodeJS.ErrnoException).code === "ELOCKED") {
-            delay = LOCK_RETRY_INTERVAL;
-            return;
-          }
           failures++;
           delay = Math.min(
             RETRY_INTERVAL * 2 ** (failures - 1),
@@ -176,8 +193,8 @@ export function createDn42Intel(options: Dn42IntelOptions): Dn42Intel {
       controller?.abort();
       if (timer) clearTimeout(timer);
       inFlight = undefined;
-      bundle?.close();
-      bundle = undefined;
+      reader?.bundle.close();
+      reader = undefined;
       return;
     }
     failures = 0;
@@ -187,10 +204,26 @@ export function createDn42Intel(options: Dn42IntelOptions): Dn42Intel {
   return {
     setEnabled,
     lookup(ip) {
-      if (!enabled || !bundle || !isIP(ip) || ip.includes("%"))
-        return undefined;
+      if (!reader) return undefined;
+      const { bundle, addresses } = reader;
+      const cached = addresses.get(ip);
+      if (cached !== undefined) {
+        addresses.delete(ip);
+        addresses.set(ip, cached);
+        if (cached === null) return undefined;
+        return {
+          ...cached,
+          dn42: cached.dn42
+            ? (JSON.parse(cached.dn42) as Dn42Metadata)
+            : undefined,
+        };
+      }
+      if (!isIP(ip) || ip.includes("%")) return undefined;
       const { records } = bundle.lookup(ip);
-      if (!Object.keys(records).length) return undefined;
+      if (!Object.keys(records).length) {
+        remember(addresses, ip, null);
+        return undefined;
+      }
       const city = records.city?.data;
       const country = city?.country ?? records.country?.data.country;
       const registeredCountry =
@@ -201,7 +234,7 @@ export function createDn42Intel(options: Dn42IntelOptions): Dn42Intel {
         asn?.dn42 ??
         records.country?.data.dn42 ??
         records.connection_type?.data.dn42;
-      return {
+      const result = {
         ip,
         asn: asn?.autonomous_system_number ?? dn42?.asn,
         asName: asn?.autonomous_system_organization ?? dn42?.as_name,
@@ -216,22 +249,24 @@ export function createDn42Intel(options: Dn42IntelOptions): Dn42Intel {
         connectionType: records.connection_type?.data.connection_type,
         dn42,
       };
+      const metadata = JSON.stringify(dn42);
+      if (!metadata || metadata.length <= METADATA_LIMIT) {
+        remember(addresses, ip, { ...result, dn42: metadata });
+      }
+      return result;
     },
     lookupAsn(asn) {
       if (
-        !enabled ||
-        !bundle ||
+        !reader ||
         !Number.isSafeInteger(asn) ||
         asn <= 0 ||
         asn > 4_294_967_295
       )
         return undefined;
-      return bundle.lookupAsn(asn);
+      return reader.bundle.lookupAsn(asn);
     },
     release() {
-      const tag =
-        enabled && bundle ? bundle.releaseMetadata().release_tag : undefined;
-      return typeof tag === "string" ? tag : undefined;
+      return reader?.bundle.releaseMetadata().release_tag;
     },
     refresh,
     dispose() {
@@ -239,4 +274,16 @@ export function createDn42Intel(options: Dn42IntelOptions): Dn42Intel {
       disposed = true;
     },
   };
+}
+
+function remember(
+  addresses: Reader["addresses"],
+  ip: string,
+  result: CachedAddress | null,
+): void {
+  if (addresses.size >= ADDRESS_LIMIT) {
+    const oldest = addresses.keys().next().value;
+    if (oldest !== undefined) addresses.delete(oldest);
+  }
+  addresses.set(ip, result);
 }

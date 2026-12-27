@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { createServer, type Server } from "node:http";
+import { createServer, type RequestListener, type Server } from "node:http";
 import { mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDn42Intel } from "../src/dn42.js";
 
 const files = [
@@ -39,9 +39,7 @@ async function cacheDir(): Promise<string> {
   return dir;
 }
 
-async function serve(
-  handler: Parameters<typeof createServer>[0],
-): Promise<string> {
+async function serve(handler: RequestListener): Promise<string> {
   const server = createServer(handler);
   servers.push(server);
   await new Promise<void>((resolve, reject) => {
@@ -165,6 +163,145 @@ describe("DN42 SDK provider", () => {
     }
   });
 
+  it("isolates mutable hover data and keeps adjacent host records distinct", async () => {
+    const baseUrl = await serve((request, response) =>
+      response.end(
+        request.url === "/checksums.json"
+          ? JSON.stringify(checksums)
+          : artifacts[request.url ?? ""],
+      ),
+    );
+    const intel = createDn42Intel({ cacheDir: await cacheDir(), baseUrl });
+    try {
+      intel.setEnabled(true);
+      await intel.refresh();
+      for (const [host, adjacent] of [
+        ["172.20.0.1", "172.20.0.2"],
+        ["fd42:1234::1", "fd42:1234::2"],
+      ]) {
+        const first = intel.lookup(host);
+        if (!first?.dn42) throw new Error("Missing host record");
+        const expected = structuredClone(first);
+        first.country = "DE";
+        first.dn42.ptr.push("modified");
+        expect(intel.lookup(adjacent)?.dn42?.ptr).toEqual([]);
+        const second = intel.lookup(host);
+        expect(second).toEqual(expected);
+        second?.dn42?.network_types.push("modified");
+        expect(intel.lookup(host)).toEqual(expected);
+      }
+      expect(intel.lookup("fd42:1234::1%eth0")).toBeUndefined();
+      expect(intel.lookup("::ffff:172.20.0.1")?.ip).toBe("::ffff:172.20.0.1");
+      expect(intel.lookup("FD42:1234::1")?.ip).toBe("FD42:1234::1");
+    } finally {
+      intel.dispose();
+    }
+  });
+
+  it("checks the seven bundle digests independently of manifest order and other downloads", async () => {
+    let manifest = JSON.stringify(checksums);
+    let requests = 0;
+    const baseUrl = await serve((request, response) => {
+      requests++;
+      response.end(
+        request.url === "/checksums.json"
+          ? manifest
+          : artifacts[request.url ?? ""],
+      );
+    });
+    const intel = createDn42Intel({ cacheDir: await cacheDir(), baseUrl });
+    try {
+      intel.setEnabled(true);
+      await intel.refresh();
+      const loaded = intel.lookupAsn(4242420001);
+      expect(loaded).toBeDefined();
+      manifest = JSON.stringify({
+        "extra.xdb": "a".repeat(64),
+        ...Object.fromEntries(Object.entries(checksums).reverse()),
+      });
+      await intel.refresh();
+      expect(requests).toBe(9);
+      expect(intel.lookupAsn(4242420001)).toBe(loaded);
+      manifest = JSON.stringify({ ...checksums, "asn-index.json": undefined });
+      await expect(intel.refresh()).rejects.toThrow(/asn-index\.json/);
+      expect(requests).toBe(10);
+      expect(intel.lookupAsn(4242420001)).toBe(loaded);
+    } finally {
+      intel.dispose();
+    }
+  });
+
+  it("applies the SDK redirect policy to a refresh with a loaded reader", async () => {
+    let redirect = "";
+    let mirrorRequests = 0;
+    const baseUrl = await serve((request, response) => {
+      if (request.url === "/checksums.json" && redirect) {
+        response.writeHead(302, { location: redirect }).end();
+      } else if (request.url === "/mirror/checksums.json") {
+        mirrorRequests++;
+        response.end(JSON.stringify(checksums));
+      } else if (request.url === "/checksums.json") {
+        response.end(JSON.stringify(checksums));
+      } else {
+        response.end(artifacts[request.url ?? ""]);
+      }
+    });
+    const intel = createDn42Intel({ cacheDir: await cacheDir(), baseUrl });
+    try {
+      intel.setEnabled(true);
+      await intel.refresh();
+      redirect = "/mirror/checksums.json";
+      await intel.refresh();
+      expect(mirrorRequests).toBe(1);
+      const existing = intel.lookup("fd42:1234::1");
+      expect(existing?.asn).toBe(4242420001);
+      redirect = "/mirror/checksums.json#invalid";
+      await expect(intel.refresh()).rejects.toThrow(/fragment/);
+      expect(mirrorRequests).toBe(1);
+      expect(intel.lookup("fd42:1234::1")).toEqual(existing);
+    } finally {
+      intel.dispose();
+    }
+  });
+
+  it.each(["streamed", "declared"])(
+    "retains loaded results after an oversized %s manifest",
+    async (size) => {
+      let oversized = false;
+      const baseUrl = await serve((request, response) => {
+        if (request.url !== "/checksums.json") {
+          response.end(artifacts[request.url ?? ""]);
+          return;
+        }
+        if (oversized) {
+          const body = " ".repeat(64 * 1024);
+          if (size === "streamed") response.write(body);
+          else {
+            response.end(body + JSON.stringify(checksums));
+            return;
+          }
+        }
+        response.end(JSON.stringify(checksums));
+      });
+      const intel = createDn42Intel({ cacheDir: await cacheDir(), baseUrl });
+      try {
+        intel.setEnabled(true);
+        await intel.refresh();
+        const first = intel.lookup("172.20.0.1");
+        oversized = true;
+        await expect(intel.refresh()).rejects.toThrow(
+          /checksums\.json exceeds/,
+        );
+        expect(intel.lookup("172.20.0.1")).toEqual(first);
+        oversized = false;
+        await intel.refresh();
+        expect(intel.lookup("172.20.0.1")).toEqual(first);
+      } finally {
+        intel.dispose();
+      }
+    },
+  );
+
   it("cancels a download and leaves no stale generation data", async () => {
     let received: () => void = () => {};
     const started = new Promise<void>((resolve) => {
@@ -203,7 +340,7 @@ describe("DN42 SDK provider", () => {
     intel.dispose();
   });
 
-  it("keeps loaded readers while another provider holds the update lock", async () => {
+  it("opens cached readers while another provider holds the update lock", async () => {
     let received: () => void = () => {};
     const started = new Promise<void>((resolve) => {
       received = resolve;
@@ -225,19 +362,20 @@ describe("DN42 SDK provider", () => {
     try {
       first.setEnabled(true);
       await first.refresh();
-      second.setEnabled(true);
-      await second.refresh();
       stall = true;
       const pending = first.refresh();
       await started;
       const before = requests;
-      await expect(second.refresh()).resolves.toBeUndefined();
+      second.setEnabled(true);
+      const updating = second.refresh();
+      await vi.waitFor(() => {
+        expect(second.lookup("172.20.0.1")?.asn).toBe(4242420001);
+      });
       expect(requests).toBe(before);
-      expect(second.lookup("172.20.0.1")?.asn).toBe(4242420001);
-      first.setEnabled(false);
-      await pending;
       stall = false;
-      await second.refresh();
+      first.setEnabled(false);
+      await Promise.all([pending, updating]);
+      expect(requests).toBe(before + 1);
     } finally {
       first.dispose();
       second.dispose();

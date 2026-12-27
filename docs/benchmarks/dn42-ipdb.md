@@ -1,9 +1,11 @@
 # DN42 IPDB benchmarks
 
 `pnpm bench:dn42` runs 27 [mitata](https://github.com/evanwashere/mitata)
-cases against the built parser and intelligence packages. It checks lookup
-results, parser positions, cache reuse, and artifact request counts before
-measuring. Each startup/install iteration also checks the loaded ASN.
+cases against the built parser and intelligence packages. Public data adds
+four address series, each requiring at least 512 distinct addresses in that
+family. The benchmark checks lookup results, parser positions, cache reuse
+and artifact request counts before measuring. Each startup and install
+iteration also checks the loaded ASN.
 
 The [hover formatting baseline](./dn42-hover.md) measures hover construction
 separately with eight additional mitata cases: four inputs in the HTML and
@@ -13,14 +15,20 @@ Markdown forms.
 
 - Lookup: one repeated IPv4/IPv6 hit, miss, invalid input, disabled-provider
   call, or ASN index hit/miss. All four MMDB readers and the ASN index are loaded.
+- Address series: sort the distinct prefix addresses from the ASN index by
+  address family and select 512 evenly spaced entries from each list. A rotation
+  visits each address once. A mixed pass makes 2,048 lookups, cycling through
+  32 addresses and visiting a different one every fifth request. Each timed
+  operation covers a whole pass. Divide by `lookupsPerOperation` for the mean
+  time per lookup within that pass.
 - Parser: parse a generated document and locate an IP, ASN number, comment, or
   other token near its end. A Unicode string precedes both literals. Sizes are
   10, 1,000, and 10,000 integer declarations.
 - Full parse control: `parseBirdConfig` also extracts the complete
   declaration/issue model. It performs more work than IP location.
-- Unchanged manifest: take the cache lock, read its pointer, fetch a loopback
-  checksum manifest, and verify all seven cached files and their database/JSON
-  schemas. The provider retains its loaded readers.
+- Unchanged manifest: take the SDK writer lock, fetch the checksum manifest
+  over loopback, check the active pointer and verify all seven cached file
+  digests. The provider retains its loaded readers and parsed ASN index.
 - Existing cache startup: create a provider, read and verify seven cached files,
   initialize four MMDB readers and the ASN index, fetch the loopback manifest,
   repeat the unchanged-bundle verification, query one IPv4 address,
@@ -28,7 +36,8 @@ Markdown forms.
 - First install: create a directory, download seven artifacts over loopback,
   verify and activate them, query one IPv4 address, dispose, and remove the directory.
 - Changed update: encode a new metadata revision and its checksum, refresh the
-  loaded provider, download and activate seven artifacts, then query the ASN index.
+  loaded provider, then query the ASN index. The provider detects the change
+  and the SDK fetches the manifest again before installing all seven artifacts.
 
 The updater cases use actual HTTP and filesystem operations. Loopback transfer
 and a warm operating-system file cache define their timing conditions. Public
@@ -38,45 +47,87 @@ batch-average time rather than individual call latency.
 
 ## Reproduce
 
-Run on the benchmark host with pnpm 10.18.3 and Node 22 or newer:
-
-These commands use the canonical artifact names required by SDK 0.2.0. The
-tables below retain their recorded code, SDK, and dataset revisions.
+Use pnpm 10.18.3 and Node 22 or newer on Linux with SDK 0.4.0. Choose one
+available CPU for both runs. The tables below retain their recorded code,
+SDK and dataset revisions.
 
 ```sh
 pnpm install --frozen-lockfile --ignore-scripts
-pnpm --filter @birdcc/parser exec tsc -p tsconfig.json
-cp packages/@birdcc/parser/src/tree-sitter-birdcc.wasm packages/@birdcc/parser/dist/tree-sitter-birdcc.wasm
-pnpm --filter @birdcc/intel exec tsc -p tsconfig.json
+pnpm --filter @birdcc/parser --filter @birdcc/intel build
 mkdir -p .tmp/dn42-release .tmp/dn42-bench
-curl --fail --location --proto '=https' --proto-redir '=https' \
-  --max-time 45 --max-filesize 1048576 \
-  --output .tmp/dn42-bench/birdcc-dn42-ipdb-0.2.0.tgz \
-  https://github.com/bird-chinese-community/DN42-IPDB-SDK/releases/download/v0.2.0/birdcc-dn42-ipdb-0.2.0.tgz
-gh release download 2026-11-10.13 \
+gh release download 2026-12-26.77 \
   --repo bird-chinese-community/DN42-IPDB-Releases \
   --pattern DN42-IPDB-Country.mmdb --pattern DN42-IPDB-City.mmdb \
   --pattern DN42-IPDB-ASN.mmdb --pattern DN42-IPDB-Connection-Type.mmdb \
   --pattern asn-index.json \
   --pattern metadata.json --pattern LICENSE-Unicode.txt --pattern checksums.json \
   --dir .tmp/dn42-release
-DN42_BENCH_DB_DIR="$PWD/.tmp/dn42-release" \
-  DN42_BENCH_RELEASE=2026-11-10.13 \
-  DN42_BENCH_REVISION="$(git rev-parse HEAD)" \
-  DN42_BENCH_OUTPUT="$PWD/.tmp/dn42-bench/run.json" \
-  DN42_BENCH_CPU_AFFINITY=2,3 \
-  DN42_BENCH_SDK_ARCHIVE="$PWD/.tmp/dn42-bench/birdcc-dn42-ipdb-0.2.0.tgz" \
-  DN42_BENCH_SDK_ARCHIVE_URL=https://github.com/bird-chinese-community/DN42-IPDB-SDK/releases/download/v0.2.0/birdcc-dn42-ipdb-0.2.0.tgz \
-  NODE_OPTIONS=--max-old-space-size=2048 \
-  taskset -c 2,3 pnpm bench:dn42 > .tmp/dn42-bench/run.log
+export DN42_BENCH_DB_DIR="$PWD/.tmp/dn42-release"
+export DN42_BENCH_RELEASE=2026-12-26.77
+export DN42_BENCH_REVISION="$(git rev-parse HEAD)"
+export DN42_BENCH_CPU_AFFINITY=17
+DN42_BENCH_FILTER='^(lookup|updater)' \
+  DN42_BENCH_OUTPUT="$PWD/.tmp/dn42-bench/provider.json" \
+  taskset -c "$DN42_BENCH_CPU_AFFINITY" pnpm bench:dn42
+DN42_BENCH_FILTER='^series' \
+  DN42_BENCH_OUTPUT="$PWD/.tmp/dn42-bench/series.json" \
+  taskset -c "$DN42_BENCH_CPU_AFFINITY" pnpm bench:dn42
 ```
 
 Use the same available logical CPUs for subsequent runs. Omitting
 `DN42_BENCH_DB_DIR` selects the small committed test bundle. Set
 `DN42_BENCH_FILTER` to a regular expression to select cases. JSON output records
 the revision, built-module hashes, SDK version, runtime, all seven artifact
-hashes, input sizes, request counts, and mitata statistics. The public-release
-checksum manifest is checked before measurement.
+hashes, input sizes, address sequence hashes, request counts and mitata
+statistics. The public-release checksum manifest is checked before measurement.
+
+## 2026-12-26.77 provider comparison
+
+Both revisions used [the same seven artifacts](https://github.com/bird-chinese-community/DN42-IPDB-Releases/releases/tag/2026-12-26.77)
+and SDK 0.4.0. Use the copy of `tools/bench-dn42.mjs` that accompanies this
+table in both checkouts. For each filter, alternate the order of the
+checkouts across four pairs (AB, BA, AB, BA). Build each checkout once before
+starting the pairs and keep unrelated builds off the benchmark CPU.
+
+These measurements used Node 26.15.1, mitata 1.0.34, Linux x64 and logical
+CPU 17 on a Xeon Platinum 8259CL. Each column gives the median of four
+process p50s. Each updater case retained 12 samples per process. The
+address series report the median pass time divided by calls per pass.
+The last column counts pairs where the new revision took less time.
+
+| Operation                       | A · `e8844534` | B · `07c3efb3` | Faster pairs |
+| ------------------------------- | -------------: | -------------: | -----------: |
+| Unchanged manifest              |      682.61 ms |      178.11 ms |          4/4 |
+| Existing cache startup          |    1,269.04 ms |      900.85 ms |          4/4 |
+| First install and cleanup       |      826.11 ms |      871.27 ms |          0/4 |
+| Changed metadata and activation |      807.74 ms |      846.57 ms |          2/4 |
+| Repeated IPv4 hit               |      462.83 µs |       20.30 µs |          4/4 |
+| Repeated IPv6 hit               |      178.35 µs |        6.98 µs |          4/4 |
+| Repeated IPv4 miss              |       3,486 ns |         106 ns |          4/4 |
+| Invalid address                 |          50 ns |          58 ns |          0/4 |
+| Mixed IPv4                      |      336.06 µs |       79.84 µs |          4/4 |
+| Mixed IPv6                      |      307.69 µs |       80.92 µs |          4/4 |
+| Rotating IPv4                   |      326.45 µs |      336.53 µs |          0/4 |
+| Rotating IPv6                   |      325.23 µs |      330.77 µs |          1/4 |
+
+An unchanged refresh reads one manifest and verifies seven local files.
+The existing reader keeps its ASN index and address cache. A changed manifest
+costs one more request because the SDK fetches it again under the writer lock.
+Each process running the lookup and updater cases made 189 artifact
+requests. The 13 changes per process brought total requests from 244 to 257.
+First installs use the SDK directly.
+
+Each mixed pass covers 442 distinct addresses. A rotation exceeds the
+128-entry cache and pays the cost of saving each result without reusing it.
+The provider stores a separate copy of the nested DN42 metadata so callers
+can edit returned values.
+
+A separate comparison ran both providers in one process. It varied load
+order, used both separate and shared instances of the SDK module and
+alternated the order of the workloads. Across 64 pairs, visiting all 512
+addresses once took 6.1% longer for IPv4 and 5.2% longer for IPv6. Querying
+each address twice in succession took 44.0% less time per IPv4 call and
+43.1% less per IPv6 call.
 
 ## 2026-11-10.1 seven-artifact baseline
 
